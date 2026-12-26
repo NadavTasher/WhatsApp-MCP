@@ -1,4 +1,4 @@
-import { Accordion, Alert, Button, CheckIcon, CloseIcon, Code, Container, Group, Image, Kbd, List, Loader, Modal, Stack, Switch, Text, Title } from "@mantine/core";
+import { Accordion, Alert, Anchor, Button, CheckIcon, CloseIcon, Code, Container, Group, Image, Kbd, List, Loader, Modal, Stack, Switch, Text, Title } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import { notifications } from "@mantine/notifications";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -13,20 +13,20 @@ const DEVICE_REFRESH_MILLISECONDS = 3000;
 // The steps of each part of the page that only explains
 const guides = (address: string): Record<string, ReactNode[]> => ({
   "Onboarding: Claude": [
-    <>Open <Kbd>Settings</Kbd> &gt; <Kbd>Connectors</Kbd>.</>,
-    <>Click <Kbd>Add custom connector</Kbd>.</>,
+    <>Open <Anchor href="https://claude.ai/customize/connectors" target="_blank">claude.ai/customize/connectors</Anchor>.</>,
+    <>Click <Kbd>Add</Kbd> &gt; <Kbd>Add custom connector</Kbd>.</>,
     <>Paste this address and click <Kbd>Add</Kbd>. <Code block>{address}</Code></>,
     <>Click <Kbd>Connect</Kbd> &gt; <Kbd>Allow</Kbd>.</>,
   ],
   "Onboarding: ChatGPT": [
-    "Open chatgpt.com/plugins.",
+    <>Open <Anchor href="https://chatgpt.com/plugins" target="_blank">chatgpt.com/plugins</Anchor>.</>,
     <>Click <Kbd>+</Kbd> &gt; <Kbd>Add custom MCP server</Kbd>.</>,
     <>Name it WhatsApp, and paste this address as the Server URL. <Code block>{address}</Code></>,
     <>Choose <Kbd>OAuth</Kbd>, and click <Kbd>Create as a plugin</Kbd>.</>,
     <>Install the plugin &gt; <Kbd>Allow</Kbd>.</>,
   ],
   "Onboarding: Gemini": [
-    "Open gemini.google.com/customize/connectors.",
+    <>Open <Anchor href="https://gemini.google.com/customize/connectors" target="_blank">gemini.google.com/customize/connectors</Anchor>.</>,
     <>Click <Kbd>Custom</Kbd>.</>,
     <>Paste this address as the MCP server URL, and click <Kbd>Next</Kbd>. <Code block>{address}</Code></>,
     <>Click <Kbd>Authorize</Kbd> &gt; <Kbd>Allow</Kbd>.</>,
