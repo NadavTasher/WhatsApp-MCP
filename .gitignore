@@ -1,0 +1,11 @@
+.claude
+
+# The build output
+artifacts/
+output/
+node_modules/
+dist/
+
+# The local settings
+.env
+custom.mk
