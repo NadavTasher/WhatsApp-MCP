@@ -1,0 +1,28 @@
+services:
+  tests-postgres:
+    # The same Postgres image as the application. Each test makes a database of its own in it
+    image: docker.io/library/postgres:18.6-trixie
+
+    environment:
+      POSTGRES_USER: application
+      POSTGRES_DB: application
+      POSTGRES_PASSWORD: application
+
+    # TCP, not the Unix socket: on an empty volume the init server listens only on the socket
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U application -d application"]
+      interval: 1s
+      timeout: 5s
+
+  backend-tests:
+    # Runs the Go tests and exits
+    image: ${IMAGE_NAME}-backend-checker:${IMAGE_TAG}
+    command: ["go", "test", "./..."]
+
+    environment:
+      # The user of the tests can make databases, because it is the superuser of this Postgres
+      TEST_DATABASE_URL: postgres://application:application@tests-postgres/application?sslmode=disable
+
+    depends_on:
+      tests-postgres:
+        condition: service_healthy

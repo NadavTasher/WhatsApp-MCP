@@ -1,0 +1,181 @@
+services:
+  application-postgres:
+    # Our own Postgres, for the tables and the WhatsApp session. The application-migration service makes the tables
+    image: docker.io/library/postgres:18.6-trixie
+
+    # Restart on crash
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: application
+      POSTGRES_DB: application
+      POSTGRES_PASSWORD: ${APPLICATION_POSTGRES_PASSWORD:-application}
+
+    # TCP, not the Unix socket: on an empty volume the init server listens only on the socket
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U application -d application"]
+      interval: 1s
+      timeout: 5s
+
+    volumes:
+      # Database files
+      - application-postgres-data:/var/lib/postgresql
+
+  application-migration:
+    # Runs the new goose migrations of the tables and exits, as its Job does in the cluster
+    image: ${IMAGE_NAME}-application:${IMAGE_TAG}
+    command: ["whatsapp-mcp", "migrate"]
+
+    environment:
+      # The settings that each process of the application image requires
+      DATABASE_URL: postgres://application:${APPLICATION_POSTGRES_PASSWORD:-application}@application-postgres/application?sslmode=disable
+      TEMPORAL_ADDRESS: temporal:7233
+      TASK_QUEUE: whatsapp-mcp
+      PUBLIC_URL: http://localhost:8080
+
+    depends_on:
+      application-postgres:
+        condition: service_healthy
+
+  temporal-postgres:
+    # The databases temporal and temporal_visibility, which temporal-migration makes
+    image: docker.io/library/postgres:18.6-trixie
+
+    # Restart on crash
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_USER: temporal
+      POSTGRES_DB: temporal
+      POSTGRES_PASSWORD: ${TEMPORAL_POSTGRES_PASSWORD:-temporal}
+
+    # TCP, not the Unix socket: on an empty volume the init server listens only on the socket
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U temporal -d temporal"]
+      interval: 1s
+      timeout: 5s
+
+    volumes:
+      # Database files
+      - temporal-postgres-data:/var/lib/postgresql
+
+  temporal-migration:
+    # Makes the Temporal databases and schemas and exits, as its Job does in the cluster
+    image: ${IMAGE_NAME}-temporal-migration:${IMAGE_TAG}
+    command: ["migrate-temporal-schema"]
+
+    environment:
+      POSTGRES_SEEDS: temporal-postgres
+      POSTGRES_USER: temporal
+      SQL_PASSWORD: ${TEMPORAL_POSTGRES_PASSWORD:-temporal}
+
+    depends_on:
+      temporal-postgres:
+        condition: service_healthy
+
+  temporal:
+    # The same server and settings as the manifest. It starts only when its schema is there
+    image: docker.io/temporalio/server:1.32.2
+
+    # Restart on crash
+    restart: unless-stopped
+
+    environment:
+      DB: postgres12
+      DB_PORT: "5432"
+      POSTGRES_SEEDS: temporal-postgres
+      POSTGRES_USER: temporal
+      POSTGRES_PWD: ${TEMPORAL_POSTGRES_PASSWORD:-temporal}
+
+      # Listen on all the addresses of the container, so that the other services reach it
+      BIND_ON_IP: 0.0.0.0
+
+      # The image has no dynamic configuration file
+      DYNAMIC_CONFIG_FILE_PATH: /dev/null
+
+    # The check of the Temporal compose files in the docs
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "7233"]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 60
+
+    depends_on:
+      temporal-migration:
+        condition: service_completed_successfully
+
+  temporal-namespace-migration:
+    # Makes the namespace default and exits, as its Job does in the cluster
+    image: ${IMAGE_NAME}-temporal-migration:${IMAGE_TAG}
+    command: ["create-temporal-namespace"]
+
+    environment:
+      TEMPORAL_ADDRESS: temporal:7233
+
+    depends_on:
+      temporal:
+        condition: service_healthy
+
+  worker:
+    # The WhatsApp clients and the activities. No healthcheck: nothing waits for it, and a crash restarts it
+    image: ${IMAGE_NAME}-application:${IMAGE_TAG}
+    command: ["whatsapp-mcp", "worker"]
+
+    # Restart on crash
+    restart: unless-stopped
+
+    environment:
+      # The settings that each process of the application image requires
+      DATABASE_URL: postgres://application:${APPLICATION_POSTGRES_PASSWORD:-application}@application-postgres/application?sslmode=disable
+      TEMPORAL_ADDRESS: temporal:7233
+      TASK_QUEUE: whatsapp-mcp
+      PUBLIC_URL: http://localhost:8080
+
+    depends_on:
+      application-migration:
+        condition: service_completed_successfully
+      temporal-namespace-migration:
+        condition: service_completed_successfully
+
+  application:
+    # The page, the OAuth sign-in and the MCP server
+    image: ${IMAGE_NAME}-application:${IMAGE_TAG}
+    command: ["whatsapp-mcp", "server"]
+
+    # Restart on crash
+    restart: unless-stopped
+
+    environment:
+      # The settings that each process of the application image requires
+      DATABASE_URL: postgres://application:${APPLICATION_POSTGRES_PASSWORD:-application}@application-postgres/application?sslmode=disable
+      TEMPORAL_ADDRESS: temporal:7233
+      TASK_QUEUE: whatsapp-mcp
+      PUBLIC_URL: http://localhost:8080
+
+    # The health route, the one the readiness probe uses
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/health"]
+      interval: 10s
+
+    depends_on:
+      application-migration:
+        condition: service_completed_successfully
+      temporal-namespace-migration:
+        condition: service_completed_successfully
+
+  gateway:
+    # Stands in for oauth2-proxy of a cluster: it sends every request to the app as the local person. No healthcheck, because nothing waits for it
+    image: docker.io/library/caddy:2.11.9-alpine
+    command: ["caddy", "reverse-proxy", "--from", ":8080", "--to", "application:8080", "--header-up", "X-Forwarded-Email: ${LOCAL_OWNER_EMAIL:-local@localhost}"]
+
+    # Restart on crash
+    restart: unless-stopped
+
+    # The page on the host, through the gateway
+    ports:
+      - 8080:8080
+
+volumes:
+  application-postgres-data:
+  temporal-postgres-data:
