@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+
+<!-- The entry page of the Vite build. Vite bundles the script below and writes the page to dist/, which the server serves at /. -->
+<html lang="en">
+	<!-- The settings, the icons and the title of the page -->
+	<head>
+		<!-- The text of the page is UTF-8 -->
+		<meta charset="UTF-8" />
+
+		<!-- The page fits the width of a phone, where the QR code is scanned from a second screen -->
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+
+		<!-- The page follows the color scheme of the browser, as the Mantine provider does -->
+		<meta name="color-scheme" content="light dark" />
+
+		<!-- The name of the page in the tab of the browser -->
+		<title>WhatsApp MCP</title>
+	</head>
+
+	<!-- The visible page -->
+	<body>
+		<!-- React renders the app into this element -->
+		<div id="root"></div>
+
+		<!-- The app, which Vite bundles at build time -->
+		<script type="module" src="/src/main.tsx"></script>
+	</body>
+</html>
