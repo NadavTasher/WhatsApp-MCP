@@ -149,11 +149,41 @@ func TestSignIn(test *testing.T) {
 	require.Equal(test, alice, claims["owner_email"])
 }
 
+// Gemini registers its test addresses too. Only its real address stays, and a code never goes to the others.
+func TestGeminiRegistration(test *testing.T) {
+	handler := signInServer()
+	geminiURI := "https://oauth-redirect.googleusercontent.com/r/user_bound_custom-mcp-123"
+	otherURIs := []string{
+		"https://oauth-redirect.googleusercontent.com/a/user_bound_custom-mcp-123",
+		"https://oauth-redirect-sandbox.googleusercontent.com/r/user_bound_custom-mcp-123",
+		"https://oauth-redirect-sandbox.googleusercontent.com/a/user_bound_custom-mcp-123",
+		"https://oauth-redirect-test.googleusercontent.com/r/user_bound_custom-mcp-123",
+		"https://oauth-redirect-test.googleusercontent.com/a/user_bound_custom-mcp-123",
+	}
+	body, failure := json.Marshal(map[string]any{"redirect_uris": append([]string{geminiURI}, otherURIs...)})
+	require.NoError(test, failure)
+	client := decode(test, send(test, handler, registration(string(body)), http.StatusCreated))
+	require.Equal(test, []any{geminiURI}, client["redirect_uris"])
+
+	query := map[string]string{
+		"client_id":             client["client_id"].(string),
+		"code_challenge":        challenge(),
+		"code_challenge_method": "S256",
+		"redirect_uri":          geminiURI,
+		"response_type":         "code",
+	}
+	send(test, handler, authorization(changed(query, nil)), http.StatusFound)
+
+	for _, otherURI := range otherURIs {
+		send(test, handler, authorization(changed(query, map[string]string{"redirect_uri": otherURI})), http.StatusBadRequest)
+	}
+}
+
 // A client registers only addresses that are allowed, and at least one
 func TestRefusedRegistration(test *testing.T) {
 	for name, redirectURIs := range map[string]string{
 		"no address":                         `[]`,
-		"another site after an allowed one":  `["` + redirectURI + `", "https://evil.example/"]`,
+		"another site":                       `["https://evil.example/"]`,
 		"another site inside an allowed one": `["http://localhost/ https://evil.example/"]`,
 	} {
 		test.Run(name, func(test *testing.T) {

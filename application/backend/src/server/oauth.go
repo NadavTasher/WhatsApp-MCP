@@ -1,6 +1,7 @@
 package server
 
 import (
+	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
@@ -16,7 +17,7 @@ const accessLifetime = time.Hour
 const refreshLifetime = 30 * 24 * time.Hour
 
 // The most redirect addresses that one client registers
-const redirectLimit = 5
+const redirectLimit = 10
 
 // Approves the authorization request of a connector for the person who signed in, and gives the redirect address with the code
 func (server *Server) createAuthorization(response http.ResponseWriter, request *http.Request, ownerEmail string) error {
@@ -106,39 +107,44 @@ func (server *Server) registerClient(response http.ResponseWriter, request *http
 		return failure
 	}
 
-	// A client with no address cannot get a code
-	if len(body.RedirectURIs) == 0 {
-		return errorBadRequest
-	}
-
 	// Only a few addresses
 	if len(body.RedirectURIs) > redirectLimit {
 		return errorBadRequest
 	}
 
-	// Each address must be the address of an assistant
+	// Only the addresses of an assistant stay, because another site could take the code of a sign-in. Gemini also sends test addresses.
+	redirectURIs := []string{}
+
 	for _, redirectURI := range body.RedirectURIs {
-		// An address of another site could take the code of a sign-in
+		// The log shows why an assistant cannot connect
 		if !RedirectAllowed(redirectURI) {
-			return errorBadRequest
+			slog.Warn("Redirect address not allowed", "address", redirectURI)
+			continue
 		}
+
+		redirectURIs = append(redirectURIs, redirectURI)
+	}
+
+	// A client with no address cannot get a code
+	if len(redirectURIs) == 0 {
+		return errorBadRequest
 	}
 
 	// The signed record of the addresses
 	clientIdentifier, failure := Sign(server.signingKey, "client", clientLifetime, map[string]string{
-		"redirect_uris": strings.Join(body.RedirectURIs, " "),
+		"redirect_uris": strings.Join(redirectURIs, " "),
 	})
 
 	if failure != nil {
 		return failure
 	}
 
-	// The registration, as the client sent it, with its new identifier
+	// The registration, with its new identifier and the addresses that stayed
 	writeJSON(response, http.StatusCreated, map[string]any{
 		"client_id":                  clientIdentifier,
 		"client_name":                body.ClientName,
 		"grant_types":                []string{"authorization_code", "refresh_token"},
-		"redirect_uris":              body.RedirectURIs,
+		"redirect_uris":              redirectURIs,
 		"response_types":             []string{"code"},
 		"token_endpoint_auth_method": "none",
 	})
