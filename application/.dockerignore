@@ -1,0 +1,10 @@
+# Dependencies and caches
+**/node_modules/
+
+# Build output
+frontend/dist/
+
+# Local files
+.env
+.env.*
+.DS_Store
