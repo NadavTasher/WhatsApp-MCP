@@ -1,0 +1,16 @@
+# sqlc makes the package database from the queries and the schema of the goose migrations
+version: "2"
+
+sql:
+  - engine: postgresql
+    schema: migrations
+    queries: src/store/queries.sql
+
+    gen:
+      go:
+        # The package that the store imports
+        package: database
+        out: src/database
+
+        # The pgx driver, which the store and whatsmeow share
+        sql_package: pgx/v5

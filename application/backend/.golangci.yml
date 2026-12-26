@@ -1,0 +1,22 @@
+# The linters of make check-golangci-lint: the standard set, the full names, and the formatter of the repo
+version: "2"
+
+linters:
+  enable:
+    - forbidigo
+
+  settings:
+    # The names of a library, for example pgx.ErrNoRows, do not match, because the pattern sees them with their package
+    forbidigo:
+      forbid:
+        - pattern: ^([eE]rr([A-Z].*)?|ctx|tx|cfg|req|res|resp|msg)$
+          msg: write the full word
+
+  # The code that sqlc makes follows its own style
+  exclusions:
+    paths:
+      - src/database
+
+formatters:
+  enable:
+    - gofmt
