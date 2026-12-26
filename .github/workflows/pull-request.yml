@@ -1,0 +1,80 @@
+name: Pull request
+
+on:
+  pull_request:
+    types:
+      - opened
+      - synchronize
+      - reopened
+
+# A new push cancels the older run of the same pull request
+concurrency:
+  group: "pull-request-${{ github.event.pull_request.number }}"
+  cancel-in-progress: true
+
+jobs:
+  # Dependabot runs get a read-only token and no secrets, so skip all CI for them.
+  # To run CI on a Dependabot PR, close and reopen it: the run is then yours.
+  should-run:
+    if: github.actor != 'dependabot[bot]'
+
+    # Token permissions, none needed
+    permissions: {}
+
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Approve CI run
+        run: |
+          echo "Running CI for ${{ github.actor }}"
+
+  check:
+    needs:
+      - should-run
+
+    # Token permissions: read the source
+    permissions:
+      contents: read
+
+    runs-on: ubuntu-latest
+
+    # One job for each check target, so the checks run at the same time on more runners
+    strategy:
+      matrix:
+        check_target:
+          - "check-eslint"
+          - "check-go-test"
+          - "check-golangci-lint"
+          - "check-sqlc"
+          - "check-typescript"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Run the check of the Makefile
+        run: |
+          make '${{ matrix.check_target }}'
+
+  build:
+    needs:
+      - should-run
+
+    # Token permissions: read the source
+    permissions:
+      contents: read
+
+    runs-on: ubuntu-latest
+
+    # One job for each image, so the images build at the same time on more runners
+    strategy:
+      matrix:
+        image:
+          - "application"
+          - "temporal-migration"
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build the image
+        run: |
+          make 'build-${{ matrix.image }}'

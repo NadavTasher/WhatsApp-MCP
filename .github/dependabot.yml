@@ -1,0 +1,31 @@
+# Weekly grouped npm updates and security fixes for the page.
+# A 7-day cooldown lets a release age before it reaches our runners.
+version: 2
+
+updates:
+  - package-ecosystem: npm
+    directory: /application/frontend
+    schedule:
+      interval: weekly
+      day: monday
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "application: frontend"
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - "version-update:semver-major"
+    groups:
+      application-npm:
+        applies-to: version-updates
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
+      application-npm-security:
+        applies-to: security-updates
+        patterns:
+          - "*"
