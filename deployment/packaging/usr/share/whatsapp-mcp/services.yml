@@ -1,0 +1,242 @@
+# The services of the deb, which whatsapp-mcp runs with the settings of /etc/whatsapp-mcp/environment.
+# The Makefile renders the names and the version of the images into it, and the host pulls them.
+services:
+  application-postgres:
+    # The tables and the WhatsApp sessions. The application-migration service makes the tables
+    image: "docker.io/library/postgres:18.6-trixie"
+
+    # Restart on crash
+    restart: unless-stopped
+
+    # The user and the database of the application, which the first start makes
+    environment:
+      - POSTGRES_USER=application
+      - POSTGRES_DB=application
+      - POSTGRES_PASSWORD=${APPLICATION_POSTGRES_PASSWORD}
+
+    # TCP, not the Unix socket: on an empty volume the init server listens only on the socket
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U application -d application"]
+      interval: 1s
+      timeout: 5s
+
+    volumes:
+      # Database files
+      - application-postgres-data:/var/lib/postgresql
+
+  application-migration:
+    # Runs the new goose migrations of the tables at each start, and exits
+    image: {{ (IMAGE_NAME ~ "-application:" ~ IMAGE_TAG) | tojson }}
+    command: ["whatsapp-mcp", "migrate"]
+
+    environment:
+      # The settings that each process of the application image requires
+      - DATABASE_URL=postgres://application:${APPLICATION_POSTGRES_PASSWORD}@application-postgres/application?sslmode=disable
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TASK_QUEUE=whatsapp-mcp
+      - PUBLIC_URL
+
+    # The migration needs the database
+    depends_on:
+      application-postgres:
+        condition: service_healthy
+
+  temporal-postgres:
+    # The databases temporal and temporal_visibility, which temporal-migration makes
+    image: "docker.io/library/postgres:18.6-trixie"
+
+    # Restart on crash
+    restart: unless-stopped
+
+    # The user and the first database of Temporal, which the first start makes
+    environment:
+      - POSTGRES_USER=temporal
+      - POSTGRES_DB=temporal
+      - POSTGRES_PASSWORD=${TEMPORAL_POSTGRES_PASSWORD}
+
+    # TCP, not the Unix socket: on an empty volume the init server listens only on the socket
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U temporal -d temporal"]
+      interval: 1s
+      timeout: 5s
+
+    volumes:
+      # Database files
+      - temporal-postgres-data:/var/lib/postgresql
+
+  temporal-migration:
+    # Makes or updates the Temporal databases and schemas at each start, and exits
+    image: {{ (IMAGE_NAME ~ "-temporal-migration:" ~ IMAGE_TAG) | tojson }}
+    command: ["migrate-temporal-schema"]
+
+    # The Temporal database server and its login
+    environment:
+      - POSTGRES_SEEDS=temporal-postgres
+      - POSTGRES_USER=temporal
+      - SQL_PASSWORD=${TEMPORAL_POSTGRES_PASSWORD}
+
+    # The migration needs the database
+    depends_on:
+      temporal-postgres:
+        condition: service_healthy
+
+  temporal:
+    # The Temporal server of docker-compose.yml. It starts only when its schema is there
+    image: docker.io/temporalio/server:1.32.2
+
+    # Restart on crash
+    restart: unless-stopped
+
+    # The Temporal database server and its login
+    environment:
+      - DB=postgres12
+      - DB_PORT=5432
+      - POSTGRES_SEEDS=temporal-postgres
+      - POSTGRES_USER=temporal
+      - POSTGRES_PWD=${TEMPORAL_POSTGRES_PASSWORD}
+
+      # Listen on all the addresses of the container, so that the other services reach it
+      - BIND_ON_IP=0.0.0.0
+
+      # The image has no dynamic configuration file
+      - DYNAMIC_CONFIG_FILE_PATH=/dev/null
+
+    # The check of docker-compose.yml
+    healthcheck:
+      test: ["CMD", "nc", "-z", "localhost", "7233"]
+      interval: 5s
+      timeout: 3s
+      start_period: 30s
+      retries: 60
+
+    depends_on:
+      temporal-migration:
+        condition: service_completed_successfully
+
+  temporal-namespace-migration:
+    # Makes the namespace default when it is missing, and exits
+    image: {{ (IMAGE_NAME ~ "-temporal-migration:" ~ IMAGE_TAG) | tojson }}
+    command: ["create-temporal-namespace"]
+
+    # The Temporal server of the namespace
+    environment:
+      - TEMPORAL_ADDRESS=temporal:7233
+
+    # The namespace needs the Temporal server
+    depends_on:
+      temporal:
+        condition: service_healthy
+
+  worker:
+    # The WhatsApp clients and the activities. No healthcheck: nothing waits for it, and a crash restarts it
+    image: {{ (IMAGE_NAME ~ "-application:" ~ IMAGE_TAG) | tojson }}
+    command: ["whatsapp-mcp", "worker"]
+
+    # Restart on crash
+    restart: unless-stopped
+
+    environment:
+      # The settings that each process of the application image requires
+      - DATABASE_URL=postgres://application:${APPLICATION_POSTGRES_PASSWORD}@application-postgres/application?sslmode=disable
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TASK_QUEUE=whatsapp-mcp
+      - PUBLIC_URL
+
+    # The processes need the tables and the namespace
+    depends_on:
+      application-migration:
+        condition: service_completed_successfully
+      temporal-namespace-migration:
+        condition: service_completed_successfully
+
+  application:
+    # The page, the OAuth sign-in and the MCP server, which only the sign-in proxy reaches
+    image: {{ (IMAGE_NAME ~ "-application:" ~ IMAGE_TAG) | tojson }}
+    command: ["whatsapp-mcp", "server"]
+
+    # Restart on crash
+    restart: unless-stopped
+
+    environment:
+      # The settings that each process of the application image requires
+      - DATABASE_URL=postgres://application:${APPLICATION_POSTGRES_PASSWORD}@application-postgres/application?sslmode=disable
+      - TEMPORAL_ADDRESS=temporal:7233
+      - TASK_QUEUE=whatsapp-mcp
+      - PUBLIC_URL
+
+    # The health route, the one the readiness probe uses
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "--silent", "http://localhost:8080/health"]
+      interval: 10s
+
+    # The processes need the tables and the namespace
+    depends_on:
+      application-migration:
+        condition: service_completed_successfully
+      temporal-namespace-migration:
+        condition: service_completed_successfully
+
+  basic-auth:
+    # Asks for a name and a password, with one file for each person in /etc/whatsapp-mcp/users
+    image: docker.io/library/caddy:2.11.9-alpine
+
+    # Restart on crash
+    restart: unless-stopped
+
+    # HTTP for the certificate check of Let's Encrypt and the redirect, and HTTPS for the page
+    ports:
+      - 80:80
+      - 443:443
+
+    configs:
+      # The routes and the sign-in
+      - source: caddyfile
+        target: /etc/caddy/Caddyfile
+
+    volumes:
+      # The certificates, so that a restart does not ask Let's Encrypt again
+      - caddy-data:/data
+
+      # The hashes of the passwords
+      - /etc/whatsapp-mcp/users:/etc/whatsapp-mcp/users:ro
+
+    # The proxy starts when the page answers
+    depends_on:
+      application:
+        condition: service_healthy
+
+# The data of the databases and of Caddy, which an upgrade and whatsapp-mcp down keep
+volumes:
+  application-postgres-data:
+  temporal-postgres-data:
+  caddy-data:
+
+# The Caddyfile of basic-auth. Compose fills PUBLIC_URL
+configs:
+  caddyfile:
+    content: |
+      # The sign-in in front of the page, at PUBLIC_URL. For an https address, Caddy gets a Let's Encrypt certificate, which needs the ports 80 and 443 open to the internet.
+      ${PUBLIC_URL} {
+          # The assistants call these routes from their servers with no sign-in, and the routes check their own tokens
+          @public path /mcp /oauth/token /oauth/register /.well-known/* /health
+
+          # The app trusts the email header, so a client never sets it on a route with no sign-in
+          handle @public {
+              reverse_proxy application:8080 {
+                  header_up -X-Forwarded-Email
+              }
+          }
+
+          # Each other route needs a name and a password
+          handle {
+              # One file for each person, which whatsapp-mcp writes
+              basic_auth {
+                  import /etc/whatsapp-mcp/users/*
+              }
+
+              # The app reads the person from this header, as name@localhost
+              reverse_proxy application:8080 {
+                  header_up X-Forwarded-Email {http.auth.user.id}@localhost
+              }
+          }
+      }

@@ -1,0 +1,23 @@
+[Unit]
+Description=WhatsApp MCP
+
+# The containers run in Docker, so the service stops when Docker stops
+Requires=docker.service
+After=docker.service network-online.target
+
+# WhatsApp needs the network at the start
+Wants=network-online.target
+
+[Service]
+# whatsapp-mcp runs compose in the foreground, so systemd watches it. The first start of a version pulls its images
+ExecStart=/usr/bin/whatsapp-mcp up
+
+# Stops and removes the containers, and keeps the volumes
+ExecStop=/usr/bin/whatsapp-mcp down
+
+# A crash of compose starts the services again
+Restart=on-failure
+
+[Install]
+# Starts at the boot of the host, after "systemctl enable whatsapp-mcp"
+WantedBy=multi-user.target

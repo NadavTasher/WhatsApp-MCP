@@ -1,0 +1,8 @@
+# The settings of WhatsApp MCP. "sudo whatsapp-mcp setup" fills each empty value. Run "sudo systemctl restart whatsapp-mcp" after a change.
+
+# The HTTPS address where people and the assistants reach WhatsApp MCP, with no slash at the end
+PUBLIC_URL=
+
+# The passwords of the two Postgres servers, only letters and digits. Postgres keeps the password of its first start
+APPLICATION_POSTGRES_PASSWORD=
+TEMPORAL_POSTGRES_PASSWORD=

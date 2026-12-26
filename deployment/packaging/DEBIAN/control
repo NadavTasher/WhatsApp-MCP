@@ -1,0 +1,14 @@
+Package: whatsapp-mcp
+Version: {{ VERSION }}
+Architecture: all
+Maintainer: WhatsApp MCP
+{%- if DISTRIBUTION == "debian" %}
+Depends: docker.io, docker-cli, docker-compose, python3
+{%- elif DISTRIBUTION == "ubuntu" %}
+Depends: docker.io, docker-compose-v2, python3
+{%- else %}
+Depends: python3
+{%- endif %}
+Description: MCP bridge for WhatsApp
+ WhatsApp MCP links a personal WhatsApp account to an assistant (Claude,
+ ChatGPT or Gemini), as an MCP connector.

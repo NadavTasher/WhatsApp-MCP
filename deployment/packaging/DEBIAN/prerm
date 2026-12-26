@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# dpkg gives the action as the first argument. An upgrade keeps the service running, and a person restarts it.
+if [ "$1" != "remove" ]; then
+  exit 0
+fi
+
+# A host with no running systemd has no service to stop
+if [ ! -d /run/systemd/system ]; then
+  exit 0
+fi
+
+# The stop removes the containers, which Docker would otherwise start again at each boot
+systemctl stop whatsapp-mcp

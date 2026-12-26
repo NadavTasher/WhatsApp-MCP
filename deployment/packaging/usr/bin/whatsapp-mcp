@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+import argparse
+import json
+import logging
+import pathlib
+import re
+import secrets
+import shutil
+import subprocess
+import sys
+import urllib.request
+
+# The settings of the host, which setup fills
+SETTINGS_FILE = pathlib.Path("/etc/whatsapp-mcp/environment")
+
+# The systemd service that runs whatsapp-mcp up
+SERVICE_NAME = "whatsapp-mcp"
+
+# The compose command of whatsapp-mcp and of whatsapp-mcp.service, with the settings of the host
+DOCKER_COMPOSE = [
+    # The compose plugin of the docker command, which Debian and Ubuntu both have
+    "docker",
+    "compose",
+    # The containers and the volumes have the prefix whatsapp-mcp
+    "--project-name",
+    "whatsapp-mcp",
+    # The services of the package
+    "--file",
+    "/usr/share/whatsapp-mcp/services.yml",
+    # The settings of the host, which the compose file reads
+    "--env-file",
+    str(SETTINGS_FILE),
+]
+
+# The service that gives the public IP address of the host, as JSON. IPv4, because an IPv6 sslip.io name has no address for clients with no IPv6.
+PUBLIC_ADDRESS_URL = "https://ipv4.myip.wtf/json"
+
+# How long the request for the public IP address may take, in seconds
+PUBLIC_ADDRESS_TIMEOUT = 10
+
+# The bytes of each random secret that setup makes
+SECRET_BYTES = 32
+
+# One file for each person, which Caddy imports
+USERS_DIRECTORY = pathlib.Path("/etc/whatsapp-mcp/users")
+
+# A name is a file name and the start of the email of the person, and Caddy skips a file that starts with a dot
+USER_NAME_PATTERN = re.compile(r"[a-z0-9][a-z0-9._-]*")
+
+
+def user_file(user_name: str) -> pathlib.Path:
+    # The check keeps the name inside the users directory, and keeps it a valid email
+    if not USER_NAME_PATTERN.fullmatch(user_name):
+        raise ValueError("The name can have only lowercase letters, digits, dots, dashes and underscores, and starts with a letter or a digit")
+
+    # The file has the name of the person
+    return USERS_DIRECTORY / user_name
+
+
+def default_public_url() -> str:
+    # The IPv4 address that the internet sees, which can differ from the addresses of the host
+    with urllib.request.urlopen(PUBLIC_ADDRESS_URL, timeout=PUBLIC_ADDRESS_TIMEOUT) as response:
+        address = json.load(response)["YourFuckingIPAddress"]
+
+    # sslip.io resolves a name to the address in it, with dashes for the dots, so Let's Encrypt can give it a certificate
+    host = address.replace(".", "-")
+
+    # Caddy serves HTTPS on the default port
+    return f"https://{host}.sslip.io"
+
+
+def setup() -> None:
+    # The lines of the file, which setup writes back with the comments
+    lines = SETTINGS_FILE.read_text().splitlines()
+
+    # The values of the file, by their names
+    settings = dict(line.split("=", 1) for line in lines if "=" in line and not line.startswith("#"))
+
+    # A new secret for each empty one. A value that is set stays, because Postgres keeps the password of its first start.
+    generated = {
+        "APPLICATION_POSTGRES_PASSWORD": secrets.token_hex(SECRET_BYTES),
+        "TEMPORAL_POSTGRES_PASSWORD": secrets.token_hex(SECRET_BYTES),
+    }
+
+    # The address is asked only when it is empty, with the sslip.io name of the public IP address as the default
+    if not settings["PUBLIC_URL"]:
+        default = default_public_url()
+
+        # An empty answer takes the default, and the address has no slash at the end
+        answer = input(f"The address of WhatsApp MCP [{default}]: ").strip().rstrip("/")
+        generated["PUBLIC_URL"] = answer or default
+
+    # Each line of the file, with the new values in the empty ones
+    new_lines = []
+
+    for line in lines:
+        name, _, value = line.partition("=")
+
+        # A comment or a value that setup does not make stays
+        if name not in generated:
+            new_lines.append(line)
+            continue
+
+        # A value that is set stays
+        if value:
+            new_lines.append(line)
+            continue
+
+        # An empty value gets the new value
+        new_lines.append(f"{name}={generated[name]}")
+        logging.info("Set %s", name)
+
+    # The write keeps the mode of the file, which only root reads
+    SETTINGS_FILE.write_text("\n".join(new_lines) + "\n")
+
+    # The next step of the person, to start or to restart the service
+    check_service()
+
+
+def check_service() -> None:
+    # A host with no systemctl has no service to enable
+    if not shutil.which("systemctl"):
+        return
+
+    # is-enabled fails for a service that is not enabled
+    enabled = subprocess.run(["systemctl", "is-enabled", "--quiet", SERVICE_NAME]).returncode == 0
+
+    # The service starts now and at each boot
+    if not enabled:
+        logging.info("Run \"systemctl enable --now %s\" to start the service now and at each boot", SERVICE_NAME)
+        return
+
+    # The services read the settings at their start
+    logging.info("Run \"systemctl restart %s\" to use the settings", SERVICE_NAME)
+
+
+def up() -> None:
+    # Compose stays in the foreground until systemd stops it, so systemd sees a crash of compose
+    # --remove-orphans removes the containers of a service that a new package no longer has
+    subprocess.run([*DOCKER_COMPOSE, "up", "--remove-orphans"], check=True)
+
+
+def down() -> None:
+    # The volumes stay, so the database and the WhatsApp sessions stay
+    subprocess.run([*DOCKER_COMPOSE, "down"], check=True)
+
+
+def add_user(name: str, password: str) -> None:
+    # The check of the name comes before the hash, which starts a container
+    file = user_file(name)
+
+    # An empty password is no protection
+    if not password:
+        raise ValueError("The password is empty")
+
+    # A container of the Caddy image makes the bcrypt hash of the password from its stdin, so the host needs no Caddy.
+    # --rm removes the container after the hash, --no-deps starts no other service, and -T lets the password come from stdin
+    password_hash = subprocess.run([*DOCKER_COMPOSE, "run", "--rm", "--no-deps", "-T", "basic-auth", "caddy", "hash-password"], input=password + "\n", check=True, capture_output=True, text=True).stdout.strip()
+
+    # A Caddy basic_auth line is the name and the hash, with a space between them. The write replaces the old password of the person.
+    file.write_text(f"{name} {password_hash}\n")
+
+    # The person signs in with the name, and the app sees the email
+    logging.info("Added %s, who signs in as %s@localhost", name, name)
+
+    # Caddy reads the users at its start
+    subprocess.run([*DOCKER_COMPOSE, "restart", "basic-auth"], check=True)
+
+
+def remove_user(name: str) -> None:
+    # The browser sends the password on each request, so the person is out after the restart of Caddy
+    user_file(name).unlink()
+
+    # The removal shows in the log of the command
+    logging.info("Removed %s", name)
+
+    # Caddy reads the users at its start
+    subprocess.run([*DOCKER_COMPOSE, "restart", "basic-auth"], check=True)
+
+
+def purge(name: str) -> None:
+    # The check of the name comes before the purge, so that a typo purges nobody
+    user_file(name)
+
+    # The purge command of the application image logs the person out of WhatsApp and deletes their rows. The password file stays.
+    subprocess.run([*DOCKER_COMPOSE, "exec", "-T", "application", "whatsapp-mcp", "purge", f"{name}@localhost"], check=True)
+
+
+def list_users() -> None:
+    # The files are in the order of the names
+    for file in sorted(USERS_DIRECTORY.iterdir()):
+        # Caddy skips a dotfile, so it is not a user
+        if file.name.startswith("."):
+            continue
+
+        # The file name is the name of the person
+        logging.info("%s", file.name)
+
+
+def print_status() -> None:
+    # The status command of the application image prints the table
+    subprocess.run([*DOCKER_COMPOSE, "exec", "-T", "application", "whatsapp-mcp", "status"], check=True)
+
+
+def main() -> None:
+    # The output of the commands goes to stdout
+    logging.basicConfig(level=logging.INFO, format="[%(asctime)s] [%(levelname).4s] %(message)s", stream=sys.stdout)
+
+    # Each command is a subcommand, and one of them is required
+    parser = argparse.ArgumentParser(description="Manages WhatsApp MCP on this host")
+    subparsers = parser.add_subparsers(required=True)
+
+    # Fill the empty settings: the address and the Postgres passwords
+    setup_parser = subparsers.add_parser("setup")
+    setup_parser.set_defaults(function=setup)
+
+    # Start the services and wait, for whatsapp-mcp.service
+    up_parser = subparsers.add_parser("up")
+    up_parser.set_defaults(function=up)
+
+    # Stop the services, for whatsapp-mcp.service
+    down_parser = subparsers.add_parser("down")
+    down_parser.set_defaults(function=down)
+
+    # Add a person to basic auth, or set a new password
+    add_user_parser = subparsers.add_parser("add-user")
+    add_user_parser.add_argument("name")
+    add_user_parser.add_argument("password")
+    add_user_parser.set_defaults(function=add_user)
+
+    # Remove a person from basic auth
+    remove_user_parser = subparsers.add_parser("remove-user")
+    remove_user_parser.add_argument("name")
+    remove_user_parser.set_defaults(function=remove_user)
+
+    # Log a person out of WhatsApp and delete their data, and keep the password
+    purge_parser = subparsers.add_parser("purge")
+    purge_parser.add_argument("name")
+    purge_parser.set_defaults(function=purge)
+
+    # List the people of basic auth
+    list_users_parser = subparsers.add_parser("list-users")
+    list_users_parser.set_defaults(function=list_users)
+
+    # Show the phone number and the WhatsApp state of each person
+    status_parser = subparsers.add_parser("status")
+    status_parser.set_defaults(function=print_status)
+
+    # The arguments of the command line, by their names
+    arguments = vars(parser.parse_args())
+
+    # Each subcommand sets the function that runs it, which gets the other arguments as keyword arguments
+    function = arguments.pop("function")
+    function(**arguments)
+
+
+if __name__ == "__main__":
+    main()
