@@ -1,0 +1,1154 @@
+# The full deployment of WhatsApp MCP in one file, with the sign-in proxy {{ SIGN_IN }}.
+# Set DEPLOYMENT_HOST, GATEWAY_NAME, GATEWAY_NAMESPACE, APPLICATION_POSTGRES_PASSWORD and TEMPORAL_POSTGRES_PASSWORD in the environment.
+{% if SIGN_IN == "oauth2-proxy" %}
+# Set also OAUTH2_PROXY_CLIENT_ID, OAUTH2_PROXY_CLIENT_SECRET, OAUTH2_PROXY_COOKIE_SECRET (32 random characters) and OAUTH2_PROXY_EMAIL_DOMAINS.
+{% endif %}
+# Then run: jinjasubst -e -i <this file> -o whatsapp-mcp.yml && kubectl apply -f whatsapp-mcp.yml
+{% if SIGN_IN == "basic-auth" %}
+# Add a person: kubectl exec -it -n {{ DEPLOYMENT_NAMESPACE }} deployment/application-basic-auth -- add-user <name>
+# Remove a person: kubectl exec -n {{ DEPLOYMENT_NAMESPACE }} deployment/application-basic-auth -- remove-user <name>
+{% endif %}
+
+apiVersion: v1
+kind: Namespace
+
+metadata:
+  name: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+
+metadata:
+  name: network-policy
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  podSelector: {}
+
+  policyTypes:
+    - Ingress
+
+  ingress:
+    - from:
+        - podSelector: {}
+
+---
+# The sign-in proxy is the only workload that takes requests from outside the namespace
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+
+metadata:
+  name: sign-in-network-policy
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  podSelector:
+    matchLabels:
+      app: {{ ("application-" ~ SIGN_IN) | tojson }}
+
+  policyTypes:
+    - Ingress
+
+  ingress:
+    - {}
+
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+
+metadata:
+  name: application-postgres-secrets
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+stringData:
+  # The password of the user application, only letters and digits, because it is also in the URL. Empty stops a new database at its first start
+  POSTGRES_PASSWORD: "{% raw %}{{ APPLICATION_POSTGRES_PASSWORD }}{% endraw %}"
+
+  # The in-cluster Postgres has no TLS, so sslmode=disable. The tables and the session store of whatsmeow share it.
+  DATABASE_URL: "postgres://application:{% raw %}{{ APPLICATION_POSTGRES_PASSWORD }}{% endraw %}@application-postgres/application?sslmode=disable"
+
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+
+metadata:
+  name: temporal-postgres-secrets
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+stringData:
+  # The password of the user temporal. Empty stops a new database at its first start
+  POSTGRES_PASSWORD: "{% raw %}{{ TEMPORAL_POSTGRES_PASSWORD }}{% endraw %}"
+
+{% if SIGN_IN == "oauth2-proxy" %}
+---
+apiVersion: v1
+kind: Secret
+type: Opaque
+
+metadata:
+  name: oauth2-proxy-secrets
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+stringData:
+  OAUTH2_PROXY_CLIENT_ID: "{% raw %}{{ OAUTH2_PROXY_CLIENT_ID }}{% endraw %}"
+  OAUTH2_PROXY_CLIENT_SECRET: "{% raw %}{{ OAUTH2_PROXY_CLIENT_SECRET }}{% endraw %}"
+  OAUTH2_PROXY_COOKIE_SECRET: "{% raw %}{{ OAUTH2_PROXY_COOKIE_SECRET }}{% endraw %}"
+{% endif %}
+
+{% if SIGN_IN == "basic-auth" %}
+---
+# Caddy asks for a name and a password in front of the page
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  name: application-basic-auth
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+data:
+  Caddyfile: |
+    :8080 {
+        # The assistants call these routes from their servers with no sign-in, and the routes check their own tokens. The probes call /health
+        @public path /mcp /oauth/token /oauth/register /.well-known/* /health
+
+        # The app trusts the email header, so a client never sets it on a route with no sign-in
+        handle @public {
+            reverse_proxy application:8080 {
+                header_up -X-Forwarded-Email
+            }
+        }
+
+        handle {
+            basic_auth {
+                # One file for each person, which add-user writes
+                import /data/users/*
+            }
+
+            # The app reads the person from this header, as name@localhost
+            reverse_proxy application:8080 {
+                header_up X-Forwarded-Email {http.auth.user.id}@localhost
+            }
+        }
+    }
+
+---
+# The commands that add and remove a person
+apiVersion: v1
+kind: ConfigMap
+
+metadata:
+  name: application-basic-auth-scripts
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+data:
+  # Asks for the password, and sets it for the person
+  add-user: |
+    #!/bin/sh
+    set -eu
+
+    # Only Caddy can read the files of the people
+    umask 077
+
+    # The name is a file name and the start of the email of the person
+    if ! echo "$1" | grep -Eqx '[a-z0-9][a-z0-9._-]*'; then
+      echo "The name can have only lowercase letters, digits, dots, dashes and underscores, and starts with a letter or a digit" >&2
+      exit 1
+    fi
+
+    # Caddy asks for the password and makes its hash. The script stops here when the two passwords are different
+    password_hash="$(caddy hash-password)"
+
+    # A line of basic_auth is the name and the hash
+    mkdir -p /data/users
+    echo "$1 $password_hash" > "/data/users/$1"
+
+    # The person can sign in from now on
+    caddy reload --config /etc/caddy/Caddyfile
+
+  # Removes the person, who is out at once
+  remove-user: |
+    #!/bin/sh
+    set -eu
+
+    # The file of the person, and never a file of another directory
+    rm "/data/users/$(basename "$1")"
+
+    # The person is out from now on
+    caddy reload --config /etc/caddy/Caddyfile
+
+---
+# The names and the password hashes of the people
+apiVersion: v1
+kind: PersistentVolumeClaim
+
+metadata:
+  name: application-basic-auth-data
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 1Gi
+{% endif %}
+
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+
+metadata:
+  name: application-postgres-data
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 5Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+
+metadata:
+  name: temporal-postgres-data
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  accessModes:
+    - ReadWriteOnce
+  resources:
+    requests:
+      storage: 2Gi
+---
+# The Postgres of the instance: the chats, the messages, the lists and the WhatsApp session
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: application-postgres
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  replicas: 1
+
+  # Postgres holds the data volume, never run two at once
+  strategy:
+    type: Recreate
+
+  selector:
+    matchLabels:
+      app: application-postgres
+
+  template:
+    metadata:
+      labels:
+        app: application-postgres
+
+    spec:
+      containers:
+        - name: application-postgres
+          image: "docker.io/library/postgres:18.6-trixie"
+
+          env:
+            - name: POSTGRES_DB
+              value: "application"
+            - name: POSTGRES_USER
+              value: "application"
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: application-postgres-secrets
+                  key: POSTGRES_PASSWORD
+
+          ports:
+            - containerPort: 5432
+
+          # TCP, not the Unix socket: on an empty volume the init server listens only on the socket
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "application", "-d", "application"]
+            periodSeconds: 1
+            failureThreshold: 15
+
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 400m
+              memory: 512Mi
+
+          # Postgres 18 keeps its data in a directory for each major version under /var/lib/postgresql
+          volumeMounts:
+            - name: application-postgres-data
+              subPath: postgresql
+              mountPath: /var/lib/postgresql
+
+      volumes:
+        - name: application-postgres-data
+          persistentVolumeClaim:
+            claimName: application-postgres-data
+
+---
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: application-postgres
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  type: ClusterIP
+  selector:
+    app: application-postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+
+---
+# The Postgres of Temporal: the databases temporal and temporal_visibility, which the Temporal migration Job makes
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: temporal-postgres
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  replicas: 1
+
+  # Postgres holds the data volume, never run two at once
+  strategy:
+    type: Recreate
+
+  selector:
+    matchLabels:
+      app: temporal-postgres
+
+  template:
+    metadata:
+      labels:
+        app: temporal-postgres
+
+    spec:
+      containers:
+        - name: temporal-postgres
+          image: "docker.io/library/postgres:18.6-trixie"
+
+          env:
+            - name: POSTGRES_DB
+              value: "temporal"
+            - name: POSTGRES_USER
+              value: "temporal"
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: temporal-postgres-secrets
+                  key: POSTGRES_PASSWORD
+
+          ports:
+            - containerPort: 5432
+
+          # TCP, not the Unix socket: on an empty volume the init server listens only on the socket
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-h", "127.0.0.1", "-U", "temporal", "-d", "temporal"]
+            periodSeconds: 1
+            failureThreshold: 15
+
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 400m
+              memory: 512Mi
+
+          # Postgres 18 keeps its data in a directory for each major version under /var/lib/postgresql
+          volumeMounts:
+            - name: temporal-postgres-data
+              subPath: postgresql
+              mountPath: /var/lib/postgresql
+
+      volumes:
+        - name: temporal-postgres-data
+          persistentVolumeClaim:
+            claimName: temporal-postgres-data
+
+---
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: temporal-postgres
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  type: ClusterIP
+  selector:
+    app: temporal-postgres
+  ports:
+    - port: 5432
+      targetPort: 5432
+
+---
+# Makes or updates the tables, and the pods of the application wait for it
+apiVersion: batch/v1
+kind: Job
+
+metadata:
+  # A Job is immutable, so each version makes its own
+  name: {{ ("application-migration-" ~ VERSION | replace(".", "-")) | tojson }}
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+
+  template:
+    spec:
+      restartPolicy: Never
+
+      # A ready pod is not reachable at once through its Service, so the Job waits until the server answers
+      initContainers:
+        - name: wait-for-postgres
+          image: "docker.io/library/postgres:18.6-trixie"
+          command: ["sh", "-c", "until pg_isready; do sleep 1; done"]
+
+          env:
+            # The Service of the database, and its user and database, which pg_isready reads
+            - name: PGHOST
+              value: "application-postgres"
+            - name: PGUSER
+              value: "application"
+            - name: PGDATABASE
+              value: "application"
+
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+
+      containers:
+        - name: application-migration
+          image: {{ (IMAGE_NAME ~ "-application:" ~ IMAGE_TAG) | tojson }}
+          imagePullPolicy: Always
+          command: ["whatsapp-mcp", "migrate"]
+
+          env:
+            # The settings that each process of the application image requires
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: application-postgres-secrets
+                  key: DATABASE_URL
+            - name: TEMPORAL_ADDRESS
+              value: "temporal:7233"
+            - name: TASK_QUEUE
+              value: "whatsapp-mcp"
+            # The public address, the issuer of the OAuth tokens and the address of the MCP server
+            - name: PUBLIC_URL
+              value: "https://{% raw %}{{ DEPLOYMENT_HOST }}{% endraw %}"
+
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+
+---
+# Makes the Temporal databases, and applies the schema versions that they do not have
+apiVersion: batch/v1
+kind: Job
+
+metadata:
+  # A Job is immutable, so each version makes its own
+  name: {{ ("temporal-migration-" ~ VERSION | replace(".", "-")) | tojson }}
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+
+  template:
+    spec:
+      restartPolicy: Never
+
+      # A ready pod is not reachable at once through its Service, so the Job waits until the server answers
+      initContainers:
+        - name: wait-for-postgres
+          image: "docker.io/library/postgres:18.6-trixie"
+          command: ["sh", "-c", "until pg_isready; do sleep 1; done"]
+
+          env:
+            # The Service of the database, and its user and database, which pg_isready reads
+            - name: PGHOST
+              value: "temporal-postgres"
+            - name: PGUSER
+              value: "temporal"
+            - name: PGDATABASE
+              value: "temporal"
+
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+
+      containers:
+        - name: temporal-migration
+          image: {{ (IMAGE_NAME ~ "-temporal-migration:" ~ IMAGE_TAG) | tojson }}
+          imagePullPolicy: Always
+          command: ["migrate-temporal-schema"]
+
+          env:
+            - name: POSTGRES_SEEDS
+              value: "temporal-postgres"
+            - name: POSTGRES_USER
+              value: "temporal"
+            - name: SQL_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: temporal-postgres-secrets
+                  key: POSTGRES_PASSWORD
+
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+
+---
+# Makes the namespace default of Temporal, which the application and the worker use
+apiVersion: batch/v1
+kind: Job
+
+metadata:
+  # A Job is immutable, so each version makes its own
+  name: {{ ("temporal-namespace-migration-" ~ VERSION | replace(".", "-")) | tojson }}
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
+
+  template:
+    spec:
+      restartPolicy: Never
+
+      # A ready pod is not reachable at once through its Service, so the Job waits until the server answers
+      initContainers:
+        - name: wait-for-temporal
+          image: {{ (IMAGE_NAME ~ "-temporal-migration:" ~ IMAGE_TAG) | tojson }}
+          imagePullPolicy: Always
+          command: ["wait-for-temporal"]
+
+          env:
+            - name: TEMPORAL_ADDRESS
+              value: "temporal:7233"
+
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+
+      containers:
+        - name: temporal-namespace-migration
+          image: {{ (IMAGE_NAME ~ "-temporal-migration:" ~ IMAGE_TAG) | tojson }}
+          imagePullPolicy: Always
+          command: ["create-temporal-namespace"]
+
+          env:
+            - name: TEMPORAL_ADDRESS
+              value: "temporal:7233"
+
+          resources:
+            requests:
+              cpu: 50m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+
+---
+# Temporal: all its services in one pod, with no route and no token check
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: temporal
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+
+  selector:
+    matchLabels:
+      app: temporal
+
+  template:
+    metadata:
+      labels:
+        app: temporal
+
+    spec:
+      # The database must answer
+      initContainers:
+        - name: wait-for-postgres
+          image: "docker.io/library/postgres:18.6-trixie"
+          command: ["sh", "-c", "until pg_isready; do sleep 1; done"]
+
+          env:
+            # The Service of the database, and its user and database, which pg_isready reads
+            - name: PGHOST
+              value: "temporal-postgres"
+            - name: PGUSER
+              value: "temporal"
+            - name: PGDATABASE
+              value: "temporal"
+
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+
+      containers:
+        # It exits until the migration Job made its schema, so it restarts until then
+        - name: temporal
+          image: docker.io/temporalio/server:1.32.2
+
+          env:
+            - name: DB
+              value: "postgres12"
+            - name: DB_PORT
+              value: "5432"
+            - name: POSTGRES_SEEDS
+              value: "temporal-postgres"
+            - name: POSTGRES_USER
+              value: "temporal"
+            - name: POSTGRES_PWD
+              valueFrom:
+                secretKeyRef:
+                  name: temporal-postgres-secrets
+                  key: POSTGRES_PASSWORD
+
+            # Listen on all the addresses of the pod. The entrypoint of the image gives the address of the pod to the other services.
+            - name: BIND_ON_IP
+              value: "0.0.0.0"
+
+            # The image has no dynamic configuration file
+            - name: DYNAMIC_CONFIG_FILE_PATH
+              value: "/dev/null"
+
+          ports:
+            - containerPort: 7233
+
+          readinessProbe:
+            tcpSocket:
+              port: 7233
+
+          resources:
+            requests:
+              cpu: 250m
+              memory: 512Mi
+            limits:
+              cpu: 1000m
+              memory: 1Gi
+
+---
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: temporal
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  type: ClusterIP
+  selector:
+    app: temporal
+  ports:
+    - port: 7233
+      targetPort: 7233
+
+---
+# The WhatsApp clients of all owners, and the Temporal worker of the activities
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: worker
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  # Temporal gives each linked device to one worker, so more copies divide the devices
+  replicas: 1
+
+  strategy:
+    type: Recreate
+
+  selector:
+    matchLabels:
+      app: worker
+
+  template:
+    metadata:
+      labels:
+        app: worker
+
+    spec:
+      # The database must answer, and have the tables of this version
+      initContainers:
+        - name: wait-for-postgres
+          image: "docker.io/library/postgres:18.6-trixie"
+          command: ["sh", "-c", "until pg_isready; do sleep 1; done"]
+
+          env:
+            # The Service of the database, and its user and database, which pg_isready reads
+            - name: PGHOST
+              value: "application-postgres"
+            - name: PGUSER
+              value: "application"
+            - name: PGDATABASE
+              value: "application"
+
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+
+        - name: wait-for-migration
+          image: {{ (IMAGE_NAME ~ "-application:" ~ IMAGE_TAG) | tojson }}
+          imagePullPolicy: Always
+          command: ["whatsapp-mcp", "wait-for-migration"]
+
+          env:
+            # The settings that each process of the application image requires
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: application-postgres-secrets
+                  key: DATABASE_URL
+            - name: TEMPORAL_ADDRESS
+              value: "temporal:7233"
+            - name: TASK_QUEUE
+              value: "whatsapp-mcp"
+            # The public address, the issuer of the OAuth tokens and the address of the MCP server
+            - name: PUBLIC_URL
+              value: "https://{% raw %}{{ DEPLOYMENT_HOST }}{% endraw %}"
+
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+
+      # No liveness probe: the connection activities send heartbeats to Temporal, which moves them to a new pod after a crash
+      containers:
+        - name: worker
+          image: {{ (IMAGE_NAME ~ "-application:" ~ IMAGE_TAG) | tojson }}
+          imagePullPolicy: Always
+          command: ["whatsapp-mcp", "worker"]
+
+          env:
+            # The settings that each process of the application image requires
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: application-postgres-secrets
+                  key: DATABASE_URL
+            - name: TEMPORAL_ADDRESS
+              value: "temporal:7233"
+            - name: TASK_QUEUE
+              value: "whatsapp-mcp"
+            # The public address, the issuer of the OAuth tokens and the address of the MCP server
+            - name: PUBLIC_URL
+              value: "https://{% raw %}{{ DEPLOYMENT_HOST }}{% endraw %}"
+
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 512Mi
+
+---
+# The page, the OAuth sign-in and the MCP server
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: application
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  replicas: 1
+
+  strategy:
+    type: Recreate
+
+  selector:
+    matchLabels:
+      app: application
+
+  template:
+    metadata:
+      labels:
+        app: application
+
+    spec:
+      # The database must answer, and have the tables of this version
+      initContainers:
+        - name: wait-for-postgres
+          image: "docker.io/library/postgres:18.6-trixie"
+          command: ["sh", "-c", "until pg_isready; do sleep 1; done"]
+
+          env:
+            # The Service of the database, and its user and database, which pg_isready reads
+            - name: PGHOST
+              value: "application-postgres"
+            - name: PGUSER
+              value: "application"
+            - name: PGDATABASE
+              value: "application"
+
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+
+        - name: wait-for-migration
+          image: {{ (IMAGE_NAME ~ "-application:" ~ IMAGE_TAG) | tojson }}
+          imagePullPolicy: Always
+          command: ["whatsapp-mcp", "wait-for-migration"]
+
+          env:
+            # The settings that each process of the application image requires
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: application-postgres-secrets
+                  key: DATABASE_URL
+            - name: TEMPORAL_ADDRESS
+              value: "temporal:7233"
+            - name: TASK_QUEUE
+              value: "whatsapp-mcp"
+            # The public address, the issuer of the OAuth tokens and the address of the MCP server
+            - name: PUBLIC_URL
+              value: "https://{% raw %}{{ DEPLOYMENT_HOST }}{% endraw %}"
+
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 128Mi
+
+      containers:
+        - name: application
+          image: {{ (IMAGE_NAME ~ "-application:" ~ IMAGE_TAG) | tojson }}
+          imagePullPolicy: Always
+          command: ["whatsapp-mcp", "server"]
+
+          env:
+            # The settings that each process of the application image requires
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: application-postgres-secrets
+                  key: DATABASE_URL
+            - name: TEMPORAL_ADDRESS
+              value: "temporal:7233"
+            - name: TASK_QUEUE
+              value: "whatsapp-mcp"
+            # The public address, the issuer of the OAuth tokens and the address of the MCP server
+            - name: PUBLIC_URL
+              value: "https://{% raw %}{{ DEPLOYMENT_HOST }}{% endraw %}"
+
+          ports:
+            - containerPort: 8080
+
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 8080
+            periodSeconds: 5
+
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+            limits:
+              cpu: 200m
+              memory: 256Mi
+
+---
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: application
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  type: ClusterIP
+  selector:
+    app: application
+  ports:
+    - port: 8080
+      targetPort: 8080
+
+{% if SIGN_IN == "oauth2-proxy" %}
+---
+# Signs people in with Google in front of the page. The OAuth endpoints of the assistants and the MCP pass with no sign-in, and check their own tokens.
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: application-oauth2-proxy
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+
+  selector:
+    matchLabels:
+      app: application-oauth2-proxy
+
+  template:
+    metadata:
+      labels:
+        app: application-oauth2-proxy
+
+    spec:
+      containers:
+        - name: oauth2-proxy
+          image: "quay.io/oauth2-proxy/oauth2-proxy:v7.15.6"
+
+          # The proxy deletes the user headers of the client and sends its own, also on the routes with no sign-in
+          env:
+            - name: OAUTH2_PROXY_PROVIDER
+              value: "google"
+            - name: OAUTH2_PROXY_UPSTREAMS
+              value: "http://application:8080"
+            - name: OAUTH2_PROXY_HTTP_ADDRESS
+              value: "0.0.0.0:4180"
+            - name: OAUTH2_PROXY_REVERSE_PROXY
+              value: "true"
+            - name: OAUTH2_PROXY_PASS_USER_HEADERS
+              value: "true"
+            - name: OAUTH2_PROXY_SKIP_AUTH_STRIP_HEADERS
+              value: "true"
+            - name: OAUTH2_PROXY_SKIP_PROVIDER_BUTTON
+              value: "true"
+            - name: OAUTH2_PROXY_REDIRECT_URL
+              value: "https://{% raw %}{{ DEPLOYMENT_HOST }}{% endraw %}/oauth2/callback"
+
+            # The assistants call the MCP, the token endpoint, the registration and the metadata from their servers, with no Google session.
+            # The authorize step goes through the sign-in, because the page tells who allows the connector.
+            - name: OAUTH2_PROXY_SKIP_AUTH_ROUTES
+              value: "^/(mcp|oauth/token|oauth/register|\\.well-known/.*)$"
+
+            - name: OAUTH2_PROXY_EMAIL_DOMAINS
+              value: "{% raw %}{{ OAUTH2_PROXY_EMAIL_DOMAINS }}{% endraw %}"
+            - name: OAUTH2_PROXY_CLIENT_ID
+              valueFrom:
+                secretKeyRef:
+                  name: oauth2-proxy-secrets
+                  key: OAUTH2_PROXY_CLIENT_ID
+            - name: OAUTH2_PROXY_CLIENT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: oauth2-proxy-secrets
+                  key: OAUTH2_PROXY_CLIENT_SECRET
+            - name: OAUTH2_PROXY_COOKIE_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: oauth2-proxy-secrets
+                  key: OAUTH2_PROXY_COOKIE_SECRET
+
+          ports:
+            - containerPort: 4180
+
+          readinessProbe:
+            httpGet:
+              port: 4180
+              path: /ping
+
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+
+---
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: application-oauth2-proxy
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  type: ClusterIP
+  selector:
+    app: application-oauth2-proxy
+  ports:
+    - port: 4180
+      targetPort: 4180
+{% endif %}
+
+{% if SIGN_IN == "basic-auth" %}
+---
+# Asks for a name and a password in front of the page, with the users that add-user writes to the volume
+apiVersion: apps/v1
+kind: Deployment
+
+metadata:
+  name: application-basic-auth
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+
+  selector:
+    matchLabels:
+      app: application-basic-auth
+
+  template:
+    metadata:
+      labels:
+        app: application-basic-auth
+
+    spec:
+      # The image runs caddy with /etc/caddy/Caddyfile
+      containers:
+        - name: application-basic-auth
+          image: "docker.io/library/caddy:2.11.9-alpine"
+
+          ports:
+            - containerPort: 8080
+
+          # The health route of the app, which needs no sign-in
+          readinessProbe:
+            httpGet:
+              port: 8080
+              path: /health
+
+          volumeMounts:
+            - name: configuration
+              mountPath: /etc/caddy
+
+            # The people, which stay after a restart
+            - name: data
+              mountPath: /data
+
+            # The commands, in the PATH of the image
+            - name: scripts
+              subPath: add-user
+              mountPath: /usr/local/bin/add-user
+            - name: scripts
+              subPath: remove-user
+              mountPath: /usr/local/bin/remove-user
+
+          resources:
+            requests:
+              cpu: 10m
+              memory: 32Mi
+            limits:
+              cpu: 100m
+              memory: 64Mi
+
+      volumes:
+        - name: configuration
+          configMap:
+            name: application-basic-auth
+        - name: data
+          persistentVolumeClaim:
+            claimName: application-basic-auth-data
+        - name: scripts
+          configMap:
+            name: application-basic-auth-scripts
+            defaultMode: 0755
+
+---
+apiVersion: v1
+kind: Service
+
+metadata:
+  name: application-basic-auth
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  type: ClusterIP
+  selector:
+    app: application-basic-auth
+  ports:
+    - port: 8080
+      targetPort: 8080
+{% endif %}
+
+---
+# The route goes only to the sign-in proxy, because the app trusts the email header of the proxy
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+
+metadata:
+  name: application-route
+  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
+
+spec:
+  parentRefs:
+    - name: "{% raw %}{{ GATEWAY_NAME }}{% endraw %}"
+      namespace: "{% raw %}{{ GATEWAY_NAMESPACE }}{% endraw %}"
+
+  hostnames:
+    - "{% raw %}{{ DEPLOYMENT_HOST }}{% endraw %}"
+
+  rules:
+    - backendRefs:
+{% if SIGN_IN == "oauth2-proxy" %}
+        - name: application-oauth2-proxy
+          port: 4180
+{% else %}
+        - name: application-basic-auth
+          port: 8080
+{% endif %}
