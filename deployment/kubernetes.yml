@@ -197,48 +197,19 @@ spec:
 {% endif %}
 
 ---
-apiVersion: v1
-kind: PersistentVolumeClaim
-
-metadata:
-  name: application-postgres-data
-  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
-
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 5Gi
----
-apiVersion: v1
-kind: PersistentVolumeClaim
-
-metadata:
-  name: temporal-postgres-data
-  namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
-
-spec:
-  accessModes:
-    - ReadWriteOnce
-  resources:
-    requests:
-      storage: 2Gi
----
 # The Postgres of the instance: the chats, the messages, the lists and the WhatsApp session
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 
 metadata:
   name: application-postgres
   namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
 
 spec:
-  replicas: 1
+  serviceName: application-postgres
 
-  # Postgres holds the data volume, never run two at once
-  strategy:
-    type: Recreate
+  # Each copy gets its own empty volume, so a second one is a different database
+  replicas: 1
 
   selector:
     matchLabels:
@@ -285,14 +256,21 @@ spec:
 
           # Postgres 18 keeps its data in a directory for each major version under /var/lib/postgresql
           volumeMounts:
-            - name: application-postgres-data
+            - name: data
               subPath: postgresql
               mountPath: /var/lib/postgresql
 
-      volumes:
-        - name: application-postgres-data
-          persistentVolumeClaim:
-            claimName: application-postgres-data
+  # Kubernetes makes the claim data-application-postgres-0, and keeps it when the StatefulSet is deleted
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 5Gi
 
 ---
 apiVersion: v1
@@ -313,18 +291,17 @@ spec:
 ---
 # The Postgres of Temporal: the databases temporal and temporal_visibility, which the Temporal migration Job makes
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 
 metadata:
   name: temporal-postgres
   namespace: {{ DEPLOYMENT_NAMESPACE | tojson }}
 
 spec:
-  replicas: 1
+  serviceName: temporal-postgres
 
-  # Postgres holds the data volume, never run two at once
-  strategy:
-    type: Recreate
+  # Each copy gets its own empty volume, so a second one is a different database
+  replicas: 1
 
   selector:
     matchLabels:
@@ -371,14 +348,21 @@ spec:
 
           # Postgres 18 keeps its data in a directory for each major version under /var/lib/postgresql
           volumeMounts:
-            - name: temporal-postgres-data
+            - name: data
               subPath: postgresql
               mountPath: /var/lib/postgresql
 
-      volumes:
-        - name: temporal-postgres-data
-          persistentVolumeClaim:
-            claimName: temporal-postgres-data
+  # Kubernetes makes the claim data-temporal-postgres-0, and keeps it when the StatefulSet is deleted
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 2Gi
 
 ---
 apiVersion: v1
