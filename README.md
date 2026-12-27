@@ -27,6 +27,9 @@ sudo systemctl enable --now whatsapp-mcp
 
 # Add a person who can sign in
 sudo whatsapp-mcp add-user <name> <password>
+
+# Show the phone and the WhatsApp state of each person
+sudo whatsapp-mcp status
 ```
 
 ### Kubernetes
@@ -47,6 +50,9 @@ kubectl apply -f whatsapp-mcp.yml
 
 # Add a person who can sign in, it asks for the password
 kubectl exec -it -n whatsapp-mcp deployment/application-basic-auth -- add-user <name>
+
+# Show the phone and the WhatsApp state of each person
+kubectl exec -n whatsapp-mcp deployment/application -- whatsapp-mcp status
 ```
 
 ### Development
