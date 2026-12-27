@@ -165,6 +165,11 @@ function Setup({ device }: { device: Device }) {
         Control what your assistant sees and where it writes with these lists. To add a chat, hold it in WhatsApp, then click <Kbd>More options</Kbd> &gt; <Kbd>Add to list</Kbd>.
       </Text>
       {Object.entries(LISTS).map(([name, description]) => {
+        // The write lists change nothing with the write access off
+        if (name.startsWith("Write-") && !device.write_allowed) {
+          return null;
+        }
+
         const missing = device.missing_lists.includes(name);
         return (
           <Group key={name} wrap="nowrap">
