@@ -98,7 +98,7 @@ func TestDeviceOfThePage(test *testing.T) {
 	require.Empty(test, device["qr_code"])
 	require.Equal(test, false, device["account_taken"])
 	require.Equal(test, "+15550100", device["phone"])
-	require.Equal(test, []any{store.ReadDenyList, store.WriteDenyList}, device["missing_lists"])
+	require.Equal(test, []any{store.ReadDenyList, store.WriteDenyList, store.WriteAllowList}, device["missing_lists"])
 }
 
 // A read of the device starts the connection of the person, also when the device looks connected, because its activity can be lost

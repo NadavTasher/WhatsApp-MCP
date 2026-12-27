@@ -184,7 +184,7 @@ func TestSendMessage(test *testing.T) {
 	}
 }
 
-// The assistant can only block itself from a chat that it sees. It cannot use the Read-allow list, where a chat could open itself.
+// The assistant can only block itself from a chat that it sees. It cannot use the Read-allow or the Write-allow list, where a chat could open itself.
 func TestAddChatToList(test *testing.T) {
 	cases := []struct {
 		// The name of the case
@@ -202,6 +202,7 @@ func TestAddChatToList(test *testing.T) {
 		{name: "Read-deny", list: store.ReadDenyList, chatJID: family, added: true},
 		{name: "Write-deny", list: store.WriteDenyList, chatJID: family, added: true},
 		{name: "Read-allow", list: store.ReadAllowList, chatJID: family},
+		{name: "Write-allow", list: store.WriteAllowList, chatJID: family},
 		{name: "a list of the person", list: "Friends", chatJID: family},
 		{name: "a hidden chat", list: store.WriteDenyList, chatJID: work},
 	}
@@ -327,6 +328,15 @@ func TestChatAccess(test *testing.T) {
 	require.Equal(test, map[string]string{family: "read-only", work: "read-only"}, access())
 	assistant.AllowWrites()
 	require.Equal(test, map[string]string{family: "read-only", work: "send"}, access())
+
+	// An empty Write-allow list changes nothing, and one chat in it refuses the writes to the others
+	assistant.SaveList("1", "Friends", family)
+	assistant.SaveList("2", store.WriteAllowList)
+	require.Equal(test, map[string]string{family: "send", work: "send"}, access())
+	assistant.SaveList("2", store.WriteAllowList, family)
+	require.Equal(test, map[string]string{family: "send", work: "read-only"}, access())
+	require.True(test, assistant.refuses("whatsapp_send_message", arguments{"chat_jid": work, "text": "hello"}))
+	require.False(test, assistant.refuses("whatsapp_send_message", arguments{"chat_jid": family, "text": "hello"}))
 }
 
 // The limits of a search count characters, not bytes, so that a text in Hebrew gets the same limit

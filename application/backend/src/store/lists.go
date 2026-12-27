@@ -310,6 +310,21 @@ func (store *Store) readAllowListJIDs(requestContext context.Context, ownerEmail
 	})
 }
 
+// True when the Write-allow list of the owner has chats
+func (store *Store) WriteAllowListUsed(requestContext context.Context, ownerEmail string) (bool, error) {
+	// The chats in the list, none for an empty list
+	writeAllowListJIDs, failure := store.queries.ChatJIDsOfListName(requestContext, database.ChatJIDsOfListNameParams{
+		OwnerEmail: ownerEmail,
+		Name:       WriteAllowList,
+	})
+
+	if failure != nil {
+		return false, failure
+	}
+
+	return len(writeAllowListJIDs) > 0, nil
+}
+
 // Removes the stored messages of the chats outside the Read-allow list, after each change of the lists, because WhatsApp MCP never stores them
 func (store *Store) pruneOutsideReadAllowList(requestContext context.Context, ownerEmail string) error {
 	// The Read-allow list after the change

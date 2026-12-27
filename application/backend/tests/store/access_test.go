@@ -87,6 +87,47 @@ func TestAccess(test *testing.T) {
 			writable: false,
 		},
 		{
+			name: "with a write-allow list, a chat outside it refuses",
+			access: store.Access{
+				WriteAllowed:       true,
+				ListNames:          []string{"Favorites"},
+				WriteAllowListUsed: true,
+			},
+			readable: true,
+			writable: false,
+		},
+		{
+			name: "with a write-allow list, a chat in it sends",
+			access: store.Access{
+				WriteAllowed:       true,
+				ListNames:          []string{"Write-allow"},
+				WriteAllowListUsed: true,
+			},
+			readable: true,
+			writable: true,
+		},
+		{
+			name: "the write-deny list wins over the write-allow list",
+			access: store.Access{
+				WriteAllowed:       true,
+				ListNames:          []string{"Write-allow", "Write-deny"},
+				WriteAllowListUsed: true,
+			},
+			readable: true,
+			writable: false,
+		},
+		{
+			name: "the write-allow list does not open a chat outside the read-allow list",
+			access: store.Access{
+				WriteAllowed:       true,
+				ListNames:          []string{"Write-allow"},
+				ReadAllowListUsed:  true,
+				WriteAllowListUsed: true,
+			},
+			readable: false,
+			writable: false,
+		},
+		{
 			name: "any other chat sends",
 			access: store.Access{
 				WriteAllowed: true,

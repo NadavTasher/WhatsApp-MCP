@@ -13,8 +13,11 @@ const WriteDenyList = "Write-deny"
 // The WhatsApp list that, when it has chats, holds the only chats that WhatsApp MCP reads
 const ReadAllowList = "Read-allow"
 
-// The lists of the rules, which the page can make on the phone. An empty Read-allow list changes nothing.
-var ListNames = []string{ReadDenyList, WriteDenyList, ReadAllowList}
+// The WhatsApp list that, when it has chats, holds the only chats that WhatsApp MCP writes to
+const WriteAllowList = "Write-allow"
+
+// The lists of the rules, which the page can make on the phone. An empty Read-allow or Write-allow list changes nothing.
+var ListNames = []string{ReadDenyList, WriteDenyList, ReadAllowList, WriteAllowList}
 
 // The lists that the assistant can add a chat to. Each one only takes rights away, and no tool takes a chat out of a list.
 var AddableListNames = []string{ReadDenyList, WriteDenyList}
@@ -29,6 +32,9 @@ type Access struct {
 
 	// True when the Read-allow list of the owner has chats
 	ReadAllowListUsed bool
+
+	// True when the Write-allow list of the owner has chats
+	WriteAllowListUsed bool
 
 	// True when the owner allows messages of the assistant on the page
 	WriteAllowed bool
@@ -55,7 +61,7 @@ func (access Access) Readable() bool {
 	return slices.Contains(access.ListNames, ReadAllowList)
 }
 
-// WhatsApp MCP sends only to a chat that it may read, with the write access on, and never to a chat of the Write-deny list
+// WhatsApp MCP sends only to a chat that it may read, with the write access on, never to a Write-deny chat, and only to Write-allow chats when the Write-allow list has chats
 func (access Access) Writable() bool {
 	// A chat that the MCP cannot read is also a chat that it cannot write to
 	if !access.Readable() {
@@ -67,6 +73,16 @@ func (access Access) Writable() bool {
 		return false
 	}
 
-	// A chat of the Write-deny list never gets a message
-	return !slices.Contains(access.ListNames, WriteDenyList)
+	// The Write-deny list wins over the Write-allow list
+	if slices.Contains(access.ListNames, WriteDenyList) {
+		return false
+	}
+
+	// An empty Write-allow list changes nothing
+	if !access.WriteAllowListUsed {
+		return true
+	}
+
+	// With a used Write-allow list, only its chats
+	return slices.Contains(access.ListNames, WriteAllowList)
 }

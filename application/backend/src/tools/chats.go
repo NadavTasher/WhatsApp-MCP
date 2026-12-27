@@ -113,14 +113,25 @@ func (tools *Tools) chats(requestContext context.Context, query string, listName
 		return ListChatsOutput{}, failure
 	}
 
+	// One chat in the Write-allow list makes every chat outside it read-only
+	writeAllowListUsed, failure := tools.store.WriteAllowListUsed(requestContext, tools.ownerEmail)
+
+	if failure != nil {
+		return ListChatsOutput{}, failure
+	}
+
 	// Never nil, because the assistant reads a JSON list
 	output := ListChatsOutput{
 		Chats: []ChatView{},
 	}
 
-	// Each chat with the access that its lists give it
+	// Each chat with the access that its lists give it. The chats are readable, so only the values of the writes count.
 	for _, chat := range chats {
-		output.Chats = append(output.Chats, chatView(chat, listNames[chat.Jid], device.WriteAllowed))
+		output.Chats = append(output.Chats, chatView(chat, store.Access{
+			ListNames:          listNames[chat.Jid],
+			WriteAllowListUsed: writeAllowListUsed,
+			WriteAllowed:       device.WriteAllowed,
+		}))
 	}
 
 	return output, nil
@@ -137,13 +148,9 @@ func chatTitle(chat database.Chat) string {
 	return chat.Name
 }
 
-// The chat as whatsapp_list_chats returns it, with the names of its lists
-func chatView(chat database.Chat, listNames []string, writeAllowed bool) ChatView {
-	// The chat is readable, so only the lists and the write access count
-	chatAccess := store.Access{
-		ListNames:    listNames,
-		WriteAllowed: writeAllowed,
-	}
+// The chat as whatsapp_list_chats returns it, with its access
+func chatView(chat database.Chat, chatAccess store.Access) ChatView {
+	// A private chat that takes messages, until the checks below
 	view := ChatView{
 		ChatJID: chat.Jid,
 		Name:    chat.Name,
@@ -151,7 +158,7 @@ func chatView(chat database.Chat, listNames []string, writeAllowed bool) ChatVie
 		Access:  "send",
 	}
 
-	// A readable chat refuses a send when it is in the Write-deny list, or when the write access is off
+	// A readable chat refuses a send when its lists do not allow it, or when the write access is off
 	if !chatAccess.Writable() {
 		view.Access = "read-only"
 	}

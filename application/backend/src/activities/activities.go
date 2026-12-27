@@ -22,7 +22,7 @@ const heartbeatInterval = 10 * time.Second
 const testMessage = "Test message from WhatsApp MCP "
 
 // The answer to a send that the write access or the lists of the chat refuse
-var ErrorSendNotAllowed = errors.New("sending to this chat is not allowed: the write access is off on the page of WhatsApp MCP, or the chat is in the Read-deny list or the Write-deny list")
+var ErrorSendNotAllowed = errors.New("sending to this chat is not allowed: the write access is off on the page of WhatsApp MCP, the chat is in the Read-deny list or the Write-deny list, or the Write-allow list has chats and the chat is not in it")
 
 // The input of the activity that makes a list
 type CreateListInput struct {

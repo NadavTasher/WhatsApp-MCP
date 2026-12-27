@@ -36,15 +36,23 @@ func (store *Store) Access(requestContext context.Context, ownerEmail string, ch
 	readAllowListJIDs, failure := store.readAllowListJIDs(requestContext, ownerEmail)
 
 	if failure != nil {
-		// The rules decide from these values, with no more queries
 		return Access{}, failure
 	}
 
+	// One chat in the Write-allow list refuses the writes to every chat outside it
+	writeAllowListUsed, failure := store.WriteAllowListUsed(requestContext, ownerEmail)
+
+	if failure != nil {
+		return Access{}, failure
+	}
+
+	// The rules decide from these values, with no more queries
 	return Access{
-		ListNames:         listNames,
-		SelfChat:          device.Jid.Valid && device.Jid.String == chatJID,
-		ReadAllowListUsed: len(readAllowListJIDs) > 0,
-		WriteAllowed:      device.WriteAllowed,
+		ListNames:          listNames,
+		SelfChat:           device.Jid.Valid && device.Jid.String == chatJID,
+		ReadAllowListUsed:  len(readAllowListJIDs) > 0,
+		WriteAllowListUsed: writeAllowListUsed,
+		WriteAllowed:       device.WriteAllowed,
 	}, nil
 }
 

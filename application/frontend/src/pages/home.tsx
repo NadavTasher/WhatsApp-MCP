@@ -37,6 +37,7 @@ const guides = (address: string): Record<string, ReactNode[]> => ({
 const LISTS = {
   "Read-allow": "When it has chats, your assistant sees only these chats.",
   "Read-deny": "Your assistant never sees these chats.",
+  "Write-allow": "When it has chats, your assistant writes only to these chats.",
   "Write-deny": "Your assistant reads these chats, but never writes to them.",
 };
 
@@ -155,13 +156,13 @@ function Setup({ device }: { device: Device }) {
         )}
       </Group>
       <Modal opened={asks} onClose={close} title="Allow write access?">
-        <Text mb="md">Your assistant can then send messages as you, in every chat that it sees and that is not in the Write-deny list.</Text>
+        <Text mb="md">Your assistant can then send messages as you, in every chat that it sees and that the Write-allow and Write-deny lists allow.</Text>
         <Button onClick={() => access.mutate(true)} loading={access.isPending}>
           Allow
         </Button>
       </Modal>
       <Text>
-        Control what your assistant sees with these lists. To add a chat, hold it in WhatsApp, then click <Kbd>More options</Kbd> &gt; <Kbd>Add to list</Kbd>.
+        Control what your assistant sees and where it writes with these lists. To add a chat, hold it in WhatsApp, then click <Kbd>More options</Kbd> &gt; <Kbd>Add to list</Kbd>.
       </Text>
       {Object.entries(LISTS).map(([name, description]) => {
         const missing = device.missing_lists.includes(name);

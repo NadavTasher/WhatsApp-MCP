@@ -112,7 +112,7 @@ func (tools *Tools) sendMessage(requestContext context.Context, _ *mcp.CallToolR
 		return nil, SendMessageOutput{}, failure
 	}
 
-	// No message goes out with the write access off, or to a chat of the Write-deny list or the Read-deny list
+	// No message goes out with the write access off, or to a chat whose lists do not allow it
 	if !writable {
 		return nil, SendMessageOutput{}, activities.ErrorSendNotAllowed
 	}

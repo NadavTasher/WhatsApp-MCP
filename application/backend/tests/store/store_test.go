@@ -350,7 +350,7 @@ func TestNewList(test *testing.T) {
 	require.Equal(test, 11, next)
 	missing, failure := person.Store.MissingLists(test.Context(), alice)
 	require.NoError(test, failure)
-	require.Equal(test, []string{store.WriteDenyList, store.ReadAllowList}, missing)
+	require.Equal(test, []string{store.WriteDenyList, store.ReadAllowList, store.WriteAllowList}, missing)
 }
 
 // A person who disconnects, or who logs out on the phone, leaves nothing, so that the next phone starts empty and with no write access
