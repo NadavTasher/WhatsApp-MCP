@@ -36,8 +36,8 @@ func (store *Store) ForgetChatListsSyncedBefore(requestContext context.Context, 
 		return failure
 	}
 
-	// A change of the Allowlist can hide more chats
-	return store.pruneOutsideAllowlist(requestContext, ownerEmail)
+	// A change of the Read-allow list can hide more chats
+	return store.pruneOutsideReadAllowList(requestContext, ownerEmail)
 }
 
 // A list was made, renamed or deleted on the phone
@@ -73,12 +73,12 @@ func (store *Store) SaveChatList(requestContext context.Context, ownerEmail stri
 			return failure
 		}
 
-		// Only a list that is the Denylist removes the stored messages of its chats
-		if name != DenylistList {
+		// Only a list that is the Read-deny list removes the stored messages of its chats
+		if name != ReadDenyList {
 			return nil
 		}
 
-		// A list that got the name Denylist hides the chats that it has already
+		// A list that got the name Read-deny hides the chats that it has already
 		return queries.DeleteMessagesOfList(requestContext, database.DeleteMessagesOfListParams{
 			OwnerEmail:      ownerEmail,
 			LabelIdentifier: labelIdentifier,
@@ -89,8 +89,8 @@ func (store *Store) SaveChatList(requestContext context.Context, ownerEmail stri
 		return failure
 	}
 
-	// A list that got the name Allowlist can hide more chats
-	return store.pruneOutsideAllowlist(requestContext, ownerEmail)
+	// A list that got the name Read-allow can hide more chats
+	return store.pruneOutsideReadAllowList(requestContext, ownerEmail)
 }
 
 // A chat was put in a list or taken out of it on the phone
@@ -134,12 +134,12 @@ func (store *Store) SaveChatListMember(requestContext context.Context, ownerEmai
 			return failure
 		}
 
-		// Only a chat that joins the Denylist loses its stored messages
-		if !slices.Contains(listNames, DenylistList) {
+		// Only a chat that joins the Read-deny list loses its stored messages
+		if !slices.Contains(listNames, ReadDenyList) {
 			return nil
 		}
 
-		// Nothing of a Denylist chat stays stored
+		// Nothing of a Read-deny chat stays stored
 		return queries.DeleteMessagesOfChat(requestContext, database.DeleteMessagesOfChatParams{
 			OwnerEmail: ownerEmail,
 			ChatJid:    chatJID,
@@ -150,8 +150,8 @@ func (store *Store) SaveChatListMember(requestContext context.Context, ownerEmai
 		return failure
 	}
 
-	// A chat that joins or leaves the Allowlist changes which chats the MCP may see
-	return store.pruneOutsideAllowlist(requestContext, ownerEmail)
+	// A chat that joins or leaves the Read-allow list changes which chats the MCP may see
+	return store.pruneOutsideReadAllowList(requestContext, ownerEmail)
 }
 
 // Moves a chat from its old JID to its new JID in each of its lists, with the rules of the lists
@@ -302,31 +302,31 @@ func (store *Store) ChatListNamesOfOwner(requestContext context.Context, ownerEm
 	return listNames, nil
 }
 
-// The chats in the Allowlist of the owner, empty when the Allowlist has none
-func (store *Store) allowlistJIDs(requestContext context.Context, ownerEmail string) ([]string, error) {
+// The chats in the Read-allow list of the owner, empty when the Read-allow list has none
+func (store *Store) readAllowListJIDs(requestContext context.Context, ownerEmail string) ([]string, error) {
 	return store.queries.ChatJIDsOfListName(requestContext, database.ChatJIDsOfListNameParams{
 		OwnerEmail: ownerEmail,
-		Name:       AllowlistList,
+		Name:       ReadAllowList,
 	})
 }
 
-// Removes the stored messages of the chats outside the Allowlist, after each change of the lists, because WhatsApp MCP never stores them
-func (store *Store) pruneOutsideAllowlist(requestContext context.Context, ownerEmail string) error {
-	// The Allowlist after the change
-	allowlistJIDs, failure := store.allowlistJIDs(requestContext, ownerEmail)
+// Removes the stored messages of the chats outside the Read-allow list, after each change of the lists, because WhatsApp MCP never stores them
+func (store *Store) pruneOutsideReadAllowList(requestContext context.Context, ownerEmail string) error {
+	// The Read-allow list after the change
+	readAllowListJIDs, failure := store.readAllowListJIDs(requestContext, ownerEmail)
 
 	if failure != nil {
 		return failure
 	}
 
-	// An empty Allowlist changes nothing, and the delete would remove every message
-	if len(allowlistJIDs) == 0 {
+	// An empty Read-allow list changes nothing, and the delete would remove every message
+	if len(readAllowListJIDs) == 0 {
 		return nil
 	}
 
 	// The messages of every other chat
 	return store.queries.DeleteMessagesOutsideChats(requestContext, database.DeleteMessagesOutsideChatsParams{
 		OwnerEmail: ownerEmail,
-		ChatJids:   allowlistJIDs,
+		ChatJids:   readAllowListJIDs,
 	})
 }

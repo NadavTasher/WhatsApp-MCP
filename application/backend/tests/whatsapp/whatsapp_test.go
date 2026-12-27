@@ -326,8 +326,8 @@ func TestHistory(test *testing.T) {
 	require.Equal(test, "Family", chat.Name)
 }
 
-// A Denylist chat stays hidden, whichever of its two names WhatsApp uses for the list and for the messages, and when it learns that they are one person
-func TestDenylistWithBothNames(test *testing.T) {
+// A Read-deny chat stays hidden, whichever of its two names WhatsApp uses for the list and for the messages, and when it learns that they are one person
+func TestReadDenyListWithBothNames(test *testing.T) {
 	learn := func(phone phone) {
 		require.NoError(test, phone.container.LIDMap.PutLIDMapping(test.Context(), contactHidden, contact))
 	}
@@ -341,20 +341,20 @@ func TestDenylistWithBothNames(test *testing.T) {
 		"known before the list": func(phone phone) {
 			learn(phone)
 			phone.Handle(fromContact("0", text("secret")))
-			phone.list("Denylist", contactHidden)
+			phone.list("Read-deny", contactHidden)
 			phone.Handle(fromContact("1", text("secret")))
 		},
 		"known after the list": func(phone phone) {
-			phone.list("Denylist", contactHidden)
+			phone.list("Read-deny", contactHidden)
 			learn(phone)
 			phone.Handle(fromContact("1", text("secret")))
 		},
 		"the history tells it": func(phone phone) {
-			phone.list("Denylist", contact)
+			phone.list("Read-deny", contact)
 			phone.Handle(privateHistory)
 		},
 		"the history tells it after the list": func(phone phone) {
-			phone.list("Denylist", contactHidden)
+			phone.list("Read-deny", contactHidden)
 			phone.Handle(privateHistory)
 		},
 	} {

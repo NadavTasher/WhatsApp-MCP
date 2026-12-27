@@ -34,7 +34,7 @@ type AddChatToListInput struct {
 	ChatJID string `json:"chat_jid" jsonschema:"The JID of the chat, as whatsapp_list_chats returns it"`
 
 	// The list of the rules
-	List string `json:"list" jsonschema:"Denylist or Read-only"`
+	List string `json:"list" jsonschema:"Read-deny or Write-deny"`
 }
 
 // The answer of whatsapp_add_chat_to_list
@@ -112,7 +112,7 @@ func (tools *Tools) sendMessage(requestContext context.Context, _ *mcp.CallToolR
 		return nil, SendMessageOutput{}, failure
 	}
 
-	// No message goes out with the write access off, or to a chat of the Read-only list or the Denylist
+	// No message goes out with the write access off, or to a chat of the Write-deny list or the Read-deny list
 	if !writable {
 		return nil, SendMessageOutput{}, activities.ErrorSendNotAllowed
 	}

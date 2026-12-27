@@ -50,14 +50,14 @@ func TestPhoneChanges(test *testing.T) {
 		"make a list": func(requestContext context.Context, activitiesClient *activities.Client) (client.ActivityHandle, error) {
 			return activitiesClient.CreateList(requestContext, activities.CreateListInput{
 				OwnerEmail: alice,
-				ListName:   store.DenylistList,
+				ListName:   store.ReadDenyList,
 			})
 		},
 		"add a chat to a list": func(requestContext context.Context, activitiesClient *activities.Client) (client.ActivityHandle, error) {
 			return activitiesClient.AddChatToList(requestContext, activities.AddChatToListInput{
 				OwnerEmail: alice,
 				ChatJID:    family,
-				ListName:   store.DenylistList,
+				ListName:   store.ReadDenyList,
 			})
 		},
 	}

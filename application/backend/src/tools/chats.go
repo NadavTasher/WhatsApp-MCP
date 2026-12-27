@@ -151,7 +151,7 @@ func chatView(chat database.Chat, listNames []string, writeAllowed bool) ChatVie
 		Access:  "send",
 	}
 
-	// A readable chat refuses a send when it is in the Read-only list, or when the write access is off
+	// A readable chat refuses a send when it is in the Write-deny list, or when the write access is off
 	if !chatAccess.Writable() {
 		view.Access = "read-only"
 	}

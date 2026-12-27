@@ -57,7 +57,7 @@ CREATE TABLE chats (
     PRIMARY KEY (owner_email, jid)
 );
 
--- The messages of the chats that are not in the Denylist of their owner
+-- The messages of the chats that are not in the Read-deny list of their owner
 CREATE TABLE messages (
     identifier bigserial PRIMARY KEY,
     owner_email text NOT NULL,

@@ -101,19 +101,19 @@ func TestHiddenChat(test *testing.T) {
 		// Hides the family chat with list 1
 		hide func(person tests.Person)
 	}{
-		{name: "in the Denylist", hide: func(person tests.Person) {
-			person.SaveList("1", store.DenylistList, family)
+		{name: "in the Read-deny list", hide: func(person tests.Person) {
+			person.SaveList("1", store.ReadDenyList, family)
 		}},
-		{name: "in a list that becomes the Denylist", hide: func(person tests.Person) {
+		{name: "in a list that becomes the Read-deny list", hide: func(person tests.Person) {
 			person.SaveList("1", "Friends", family)
-			person.SaveList("1", store.DenylistList)
+			person.SaveList("1", store.ReadDenyList)
 		}},
-		{name: "outside the Allowlist", hide: func(person tests.Person) {
-			person.SaveList("1", store.AllowlistList, work)
+		{name: "outside the Read-allow list", hide: func(person tests.Person) {
+			person.SaveList("1", store.ReadAllowList, work)
 		}},
-		{name: "outside a list that becomes the Allowlist", hide: func(person tests.Person) {
+		{name: "outside a list that becomes the Read-allow list", hide: func(person tests.Person) {
 			person.SaveList("1", "Friends", work)
-			person.SaveList("1", store.AllowlistList)
+			person.SaveList("1", store.ReadAllowList)
 		}},
 	}
 
@@ -141,16 +141,16 @@ func TestSelfChatIsHidden(test *testing.T) {
 // Nothing of a hidden chat is stored, also not its name
 func TestHiddenChatKeepsNoName(test *testing.T) {
 	person := tests.NewPerson(test, tests.Store(test), alice)
-	person.SaveList("1", store.DenylistList, family)
+	person.SaveList("1", store.ReadDenyList, family)
 	require.NoError(test, person.Store.SaveChatName(test.Context(), alice, family, "Family", true))
 	person.LeaveList("1", family)
 	require.Empty(test, chats(person, "", ""))
 }
 
-// An Allowlist with no chat hides nothing
-func TestEmptyAllowlist(test *testing.T) {
+// A Read-allow list with no chat hides nothing
+func TestEmptyReadAllowList(test *testing.T) {
 	person := newAlice(test)
-	person.SaveList("1", store.AllowlistList)
+	person.SaveList("1", store.ReadAllowList)
 	require.Equal(test, []string{"hello work", "hello family"}, search(person, "hello", "", ""))
 	require.Equal(test, []string{work, family}, chats(person, "", ""))
 }
@@ -158,7 +158,7 @@ func TestEmptyAllowlist(test *testing.T) {
 // A chat that leaves one list stays in its other lists
 func TestLeaveOneList(test *testing.T) {
 	person := newAlice(test)
-	person.SaveList("1", store.DenylistList, family)
+	person.SaveList("1", store.ReadDenyList, family)
 	person.SaveList("2", "Friends", family)
 	person.LeaveList("2", family)
 	requireFamilyHidden(person)
@@ -169,14 +169,14 @@ func TestReusedListNumber(test *testing.T) {
 	person := newAlice(test)
 	person.SaveList("1", "Friends", family)
 	require.NoError(test, person.Store.SaveChatList(test.Context(), alice, "1", "", true))
-	person.SaveList("1", store.DenylistList)
+	person.SaveList("1", store.ReadDenyList)
 	require.Equal(test, []string{work, family}, chats(person, "", ""))
 }
 
 // A full sync removes the lists that the phone did not send again
 func TestFullSyncForgetsMissingLists(test *testing.T) {
 	person := newAlice(test)
-	person.SaveList("1", store.DenylistList, family)
+	person.SaveList("1", store.ReadDenyList, family)
 	person.SaveList("2", "Friends", work)
 	syncStart, failure := person.Store.DatabaseTime(test.Context())
 	require.NoError(test, failure)
@@ -233,11 +233,11 @@ func TestPeopleAreApart(test *testing.T) {
 		"delete a message for everyone": func(requestContext context.Context, sessionStore *store.Store) error {
 			return sessionStore.RevokeMessage(requestContext, alice, family, "1")
 		},
-		"rename a list to Denylist": func(requestContext context.Context, sessionStore *store.Store) error {
-			return sessionStore.SaveChatList(requestContext, alice, "1", store.DenylistList, false)
+		"rename a list to Read-deny": func(requestContext context.Context, sessionStore *store.Store) error {
+			return sessionStore.SaveChatList(requestContext, alice, "1", store.ReadDenyList, false)
 		},
-		"rename a list to Allowlist": func(requestContext context.Context, sessionStore *store.Store) error {
-			return sessionStore.SaveChatList(requestContext, alice, "1", store.AllowlistList, false)
+		"rename a list to Read-allow": func(requestContext context.Context, sessionStore *store.Store) error {
+			return sessionStore.SaveChatList(requestContext, alice, "1", store.ReadAllowList, false)
 		},
 		"delete a list": func(requestContext context.Context, sessionStore *store.Store) error {
 			return sessionStore.SaveChatList(requestContext, alice, "1", "", true)
@@ -245,8 +245,8 @@ func TestPeopleAreApart(test *testing.T) {
 		"take a chat out of a list": func(requestContext context.Context, sessionStore *store.Store) error {
 			return sessionStore.SaveChatListMember(requestContext, alice, "2", family, false)
 		},
-		"put a chat in the Denylist": func(requestContext context.Context, sessionStore *store.Store) error {
-			failure := sessionStore.SaveChatList(requestContext, alice, "3", store.DenylistList, false)
+		"put a chat in the Read-deny list": func(requestContext context.Context, sessionStore *store.Store) error {
+			failure := sessionStore.SaveChatList(requestContext, alice, "3", store.ReadDenyList, false)
 
 			if failure != nil {
 				return failure
@@ -343,14 +343,14 @@ func TestNewList(test *testing.T) {
 	require.NoError(test, failure)
 	require.Equal(test, 1, next)
 
-	person.SaveList("9", store.DenylistList)
+	person.SaveList("9", store.ReadDenyList)
 	person.SaveList("10", "Friends")
 	next, failure = person.Store.NextLabelIdentifier(test.Context(), alice)
 	require.NoError(test, failure)
 	require.Equal(test, 11, next)
 	missing, failure := person.Store.MissingLists(test.Context(), alice)
 	require.NoError(test, failure)
-	require.Equal(test, []string{store.ReadOnlyList, store.AllowlistList}, missing)
+	require.Equal(test, []string{store.WriteDenyList, store.ReadAllowList}, missing)
 }
 
 // A person who disconnects, or who logs out on the phone, leaves nothing, so that the next phone starts empty and with no write access
@@ -409,7 +409,7 @@ func TestSearchTakesWildcardsAsText(test *testing.T) {
 	require.Equal(test, []string{`C:\files`}, search(person, `:\`, "", ""))
 }
 
-// The chats come newest first, by their name and their list, and a list never shows a chat outside the Allowlist
+// The chats come newest first, by their name and their list, and a list never shows a chat outside the Read-allow list
 func TestChats(test *testing.T) {
 	person := newAlice(test)
 	person.SaveList("1", "Friends", family, work)
@@ -417,7 +417,7 @@ func TestChats(test *testing.T) {
 	require.Equal(test, []string{family}, chats(person, "chat 15550001", ""))
 	require.Equal(test, []string{work, family}, chats(person, "", "Friends"))
 
-	person.SaveList("2", store.AllowlistList, family)
+	person.SaveList("2", store.ReadAllowList, family)
 	require.Equal(test, []string{family}, chats(person, "", "Friends"))
 }
 

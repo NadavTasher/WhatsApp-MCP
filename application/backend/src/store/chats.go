@@ -32,8 +32,8 @@ func (store *Store) Access(requestContext context.Context, ownerEmail string, ch
 		return Access{}, failure
 	}
 
-	// One chat in the Allowlist hides every chat outside it
-	allowlistJIDs, failure := store.allowlistJIDs(requestContext, ownerEmail)
+	// One chat in the Read-allow list hides every chat outside it
+	readAllowListJIDs, failure := store.readAllowListJIDs(requestContext, ownerEmail)
 
 	if failure != nil {
 		// The rules decide from these values, with no more queries
@@ -41,14 +41,14 @@ func (store *Store) Access(requestContext context.Context, ownerEmail string, ch
 	}
 
 	return Access{
-		ListNames:     listNames,
-		SelfChat:      device.Jid.Valid && device.Jid.String == chatJID,
-		AllowlistUsed: len(allowlistJIDs) > 0,
-		WriteAllowed:  device.WriteAllowed,
+		ListNames:         listNames,
+		SelfChat:          device.Jid.Valid && device.Jid.String == chatJID,
+		ReadAllowListUsed: len(readAllowListJIDs) > 0,
+		WriteAllowed:      device.WriteAllowed,
 	}, nil
 }
 
-// Keeps the name of a chat that has no new message, unless the chat is in the Denylist
+// Keeps the name of a chat that has no new message, unless the chat is in the Read-deny list
 func (store *Store) SaveChatName(requestContext context.Context, ownerEmail string, chatJID string, name string, isGroup bool) error {
 	// The rules come before the write
 	chatAccess, failure := store.Access(requestContext, ownerEmail, chatJID)
@@ -57,7 +57,7 @@ func (store *Store) SaveChatName(requestContext context.Context, ownerEmail stri
 		return failure
 	}
 
-	// Nothing of a Denylist chat is stored, also not its name
+	// Nothing of a Read-deny chat is stored, also not its name
 	if !chatAccess.Readable() {
 		return nil
 	}
@@ -148,12 +148,12 @@ func (store *Store) ChatWritable(requestContext context.Context, ownerEmail stri
 	return chatAccess.Writable(), nil
 }
 
-// The chats that the MCP may not see: the Denylist chats and the self-chat
+// The chats that the MCP may not see: the Read-deny chats and the self-chat
 func (store *Store) hiddenJIDs(requestContext context.Context, ownerEmail string) ([]string, error) {
 	// The chats that the owner hid
-	denylistJIDs, failure := store.queries.ChatJIDsOfListName(requestContext, database.ChatJIDsOfListNameParams{
+	readDenyListJIDs, failure := store.queries.ChatJIDsOfListName(requestContext, database.ChatJIDsOfListNameParams{
 		OwnerEmail: ownerEmail,
-		Name:       DenylistList,
+		Name:       ReadDenyList,
 	})
 
 	if failure != nil {
@@ -161,7 +161,7 @@ func (store *Store) hiddenJIDs(requestContext context.Context, ownerEmail string
 	}
 
 	// Never nil: pgx sends a nil slice as NULL, and NOT (jid = ANY(NULL)) drops every row
-	hiddenJIDs := append([]string{}, denylistJIDs...)
+	hiddenJIDs := append([]string{}, readDenyListJIDs...)
 
 	// The account of the owner, for its self-chat
 	device, failure := store.queries.GetDevice(requestContext, ownerEmail)
@@ -178,23 +178,23 @@ func (store *Store) hiddenJIDs(requestContext context.Context, ownerEmail string
 	return hiddenJIDs, nil
 }
 
-// The only chats that the queries may give: the chats of the Allowlist, and of the list when it has a name. Nil turns the filter off.
+// The only chats that the queries may give: the chats of the Read-allow list, and of the list when it has a name. Nil turns the filter off.
 func (store *Store) onlyJIDs(requestContext context.Context, ownerEmail string, listName string) ([]string, error) {
-	// The Allowlist limits every query
-	allowlistJIDs, failure := store.allowlistJIDs(requestContext, ownerEmail)
+	// The Read-allow list limits every query
+	readAllowListJIDs, failure := store.readAllowListJIDs(requestContext, ownerEmail)
 
 	if failure != nil {
 		return nil, failure
 	}
 
-	// No list: an empty Allowlist changes nothing
-	if listName == "" && len(allowlistJIDs) == 0 {
+	// No list: an empty Read-allow list changes nothing
+	if listName == "" && len(readAllowListJIDs) == 0 {
 		return nil, nil
 	}
 
-	// No list, and only the Allowlist limits the chats
+	// No list, and only the Read-allow list limits the chats
 	if listName == "" {
-		return allowlistJIDs, nil
+		return readAllowListJIDs, nil
 	}
 
 	// A list that the phone does not have is an error, not a list with no chats
@@ -217,10 +217,10 @@ func (store *Store) onlyJIDs(requestContext context.Context, ownerEmail string, 
 	// Never nil: a list with no chats gives no chats, not every chat
 	onlyJIDs := []string{}
 
-	// A list does not open a chat outside the Allowlist
+	// A list does not open a chat outside the Read-allow list
 	for _, chatJID := range listJIDs {
-		// With an Allowlist, only its chats of the list
-		if len(allowlistJIDs) > 0 && !slices.Contains(allowlistJIDs, chatJID) {
+		// With a Read-allow list, only its chats of the list
+		if len(readAllowListJIDs) > 0 && !slices.Contains(readAllowListJIDs, chatJID) {
 			continue
 		}
 

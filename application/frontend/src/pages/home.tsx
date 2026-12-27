@@ -35,9 +35,9 @@ const guides = (address: string): Record<string, ReactNode[]> => ({
 
 // The lists of the rules, with what each one does
 const LISTS = {
-  Allowlist: "When it has chats, your assistant sees only these chats.",
-  Denylist: "Your assistant never sees these chats.",
-  "Read-only": "Your assistant reads these chats, but never writes to them.",
+  "Read-allow": "When it has chats, your assistant sees only these chats.",
+  "Read-deny": "Your assistant never sees these chats.",
+  "Write-deny": "Your assistant reads these chats, but never writes to them.",
 };
 
 // The home page: the setup of WhatsApp, the steps of each assistant and the way out. Only the setup is open at first.
@@ -155,7 +155,7 @@ function Setup({ device }: { device: Device }) {
         )}
       </Group>
       <Modal opened={asks} onClose={close} title="Allow write access?">
-        <Text mb="md">Your assistant can then send messages as you, in every chat that it sees and that is not in the Read-only list.</Text>
+        <Text mb="md">Your assistant can then send messages as you, in every chat that it sees and that is not in the Write-deny list.</Text>
         <Button onClick={() => access.mutate(true)} loading={access.isPending}>
           Allow
         </Button>

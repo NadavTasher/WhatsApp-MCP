@@ -145,8 +145,8 @@ func TestSendMessage(test *testing.T) {
 	}{
 		{name: "write access is off for a new owner", text: "hello"},
 		{name: "write access is on", writeAllowed: true, text: "hello", sent: true},
-		{name: "a Read-only chat", writeAllowed: true, list: store.ReadOnlyList, text: "hello"},
-		{name: "a Denylist chat", writeAllowed: true, list: store.DenylistList, text: "hello"},
+		{name: "a Write-deny chat", writeAllowed: true, list: store.WriteDenyList, text: "hello"},
+		{name: "a Read-deny chat", writeAllowed: true, list: store.ReadDenyList, text: "hello"},
 		{name: "an empty text", writeAllowed: true},
 		{name: "4000 characters of 2 bytes", writeAllowed: true, text: strings.Repeat("ש", 4000), sent: true},
 		{name: "4001 characters", writeAllowed: true, text: strings.Repeat("a", 4001)},
@@ -184,7 +184,7 @@ func TestSendMessage(test *testing.T) {
 	}
 }
 
-// The assistant can only block itself from a chat that it sees. It cannot use the Allowlist, where a chat could open itself.
+// The assistant can only block itself from a chat that it sees. It cannot use the Read-allow list, where a chat could open itself.
 func TestAddChatToList(test *testing.T) {
 	cases := []struct {
 		// The name of the case
@@ -199,17 +199,17 @@ func TestAddChatToList(test *testing.T) {
 		// True when the chat is added
 		added bool
 	}{
-		{name: "Denylist", list: store.DenylistList, chatJID: family, added: true},
-		{name: "Read-only", list: store.ReadOnlyList, chatJID: family, added: true},
-		{name: "Allowlist", list: store.AllowlistList, chatJID: family},
+		{name: "Read-deny", list: store.ReadDenyList, chatJID: family, added: true},
+		{name: "Write-deny", list: store.WriteDenyList, chatJID: family, added: true},
+		{name: "Read-allow", list: store.ReadAllowList, chatJID: family},
 		{name: "a list of the person", list: "Friends", chatJID: family},
-		{name: "a hidden chat", list: store.ReadOnlyList, chatJID: work},
+		{name: "a hidden chat", list: store.WriteDenyList, chatJID: work},
 	}
 
 	for _, testCase := range cases {
 		test.Run(testCase.name, func(test *testing.T) {
 			assistant := newAssistant(test, nil)
-			assistant.SaveList("1", store.DenylistList, work)
+			assistant.SaveList("1", store.ReadDenyList, work)
 			assistant.SaveList("2", "Friends")
 			refused := assistant.refuses("whatsapp_add_chat_to_list", arguments{"chat_jid": testCase.chatJID, "list": testCase.list})
 			require.Equal(test, !testCase.added, refused)
@@ -233,7 +233,7 @@ func TestAddChatToList(test *testing.T) {
 func TestUnfinishedWrite(test *testing.T) {
 	writes := map[string]arguments{
 		"whatsapp_send_message":     {"chat_jid": family, "text": "hello"},
-		"whatsapp_add_chat_to_list": {"chat_jid": family, "list": store.DenylistList},
+		"whatsapp_add_chat_to_list": {"chat_jid": family, "list": store.ReadDenyList},
 	}
 
 	for tool, input := range writes {
@@ -311,7 +311,7 @@ func TestFilters(test *testing.T) {
 // The access of a chat says what a send to it does
 func TestChatAccess(test *testing.T) {
 	assistant := newAssistant(test, nil)
-	assistant.SaveList("1", store.ReadOnlyList, family)
+	assistant.SaveList("1", store.WriteDenyList, family)
 	access := func() map[string]string {
 		output := tools.ListChatsOutput{}
 		require.False(test, assistant.call("whatsapp_list_chats", arguments{}, &output))

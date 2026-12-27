@@ -14,7 +14,7 @@ import (
 // The answer to an outgoing message that does not exist
 var ErrorNoSuchOutgoingMessage = errors.New("no such outgoing message")
 
-// Stores a message and its chat, unless the chat is in the Denylist. A message that is stored already stays as it is.
+// Stores a message and its chat, unless the chat is in the Read-deny list. A message that is stored already stays as it is.
 func (store *Store) StoreMessage(requestContext context.Context, message database.InsertMessageParams, chatName string, isGroup bool) error {
 	// The rules come before the write
 	chatAccess, failure := store.Access(requestContext, message.OwnerEmail, message.ChatJid)
@@ -23,7 +23,7 @@ func (store *Store) StoreMessage(requestContext context.Context, message databas
 		return failure
 	}
 
-	// A Denylist chat is never read, so nothing of it is stored. WhatsApp MCP never shows the self-chat.
+	// A Read-deny chat is never read, so nothing of it is stored. WhatsApp MCP never shows the self-chat.
 	if !chatAccess.Readable() {
 		return nil
 	}

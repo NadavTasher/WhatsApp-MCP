@@ -60,8 +60,8 @@ func TestSendChecksTheAccessAgain(test *testing.T) {
 		{name: "the write access goes off", change: func(person tests.Person) {
 			require.NoError(person.Test, person.Store.SetWriteAllowed(person.Test.Context(), person.Email, false))
 		}, failure: activities.ErrorSendNotAllowed},
-		{name: "the chat joins the Read-only list", change: func(person tests.Person) {
-			person.SaveList("1", store.ReadOnlyList, family)
+		{name: "the chat joins the Write-deny list", change: func(person tests.Person) {
+			person.SaveList("1", store.WriteDenyList, family)
 		}, failure: activities.ErrorSendNotAllowed},
 	}
 

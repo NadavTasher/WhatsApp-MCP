@@ -67,7 +67,7 @@ func TestPageNeedsSignIn(test *testing.T) {
 		pageRequest(http.MethodPatch, devicePath, `{"write_allowed": true}`, ""),
 		pageRequest(http.MethodDelete, devicePath, "", ""),
 		pageRequest(http.MethodPost, "/api/v1/devices/mine/test", "", ""),
-		pageRequest(http.MethodPost, "/api/v1/lists", `{"name": "Denylist"}`, ""),
+		pageRequest(http.MethodPost, "/api/v1/lists", `{"name": "Read-deny"}`, ""),
 		pageRequest(http.MethodPost, "/api/v1/authorizations", `{"authorization": "`+authorization+`"}`, ""),
 	} {
 		send(test, handler, request, http.StatusForbidden)
@@ -79,9 +79,9 @@ func TestPageNeedsSignIn(test *testing.T) {
 // The page shows the QR code before the pairing, and the phone and the missing lists of the person after it
 func TestDeviceOfThePage(test *testing.T) {
 	handler, sessionStore, _ := pageServer(test, nil)
-	tests.NewPerson(test, sessionStore, bob).SaveList("1", store.DenylistList)
+	tests.NewPerson(test, sessionStore, bob).SaveList("1", store.ReadDenyList)
 	person := tests.NewPerson(test, sessionStore, alice)
-	person.SaveList("1", store.AllowlistList)
+	person.SaveList("1", store.ReadAllowList)
 	require.NoError(test, sessionStore.ShowQRCode(test.Context(), alice, "the code"))
 	device := decode(test, send(test, handler, pageRequest(http.MethodGet, devicePath, "", alice), http.StatusOK))
 	require.Equal(test, "the code", device["qr_code"])
@@ -98,7 +98,7 @@ func TestDeviceOfThePage(test *testing.T) {
 	require.Empty(test, device["qr_code"])
 	require.Equal(test, false, device["account_taken"])
 	require.Equal(test, "+15550100", device["phone"])
-	require.Equal(test, []any{store.DenylistList, store.ReadOnlyList}, device["missing_lists"])
+	require.Equal(test, []any{store.ReadDenyList, store.WriteDenyList}, device["missing_lists"])
 }
 
 // A read of the device starts the connection of the person, also when the device looks connected, because its activity can be lost
@@ -168,11 +168,11 @@ func TestPageActivities(test *testing.T) {
 		},
 		{
 			name:       "make a list",
-			request:    pageRequest(http.MethodPost, "/api/v1/lists", `{"name": "Read-only"}`, alice),
-			identifier: "create-list-Read-only-alice@example.com",
+			request:    pageRequest(http.MethodPost, "/api/v1/lists", `{"name": "Write-deny"}`, alice),
+			identifier: "create-list-Write-deny-alice@example.com",
 			input: activities.CreateListInput{
 				OwnerEmail: alice,
-				ListName:   store.ReadOnlyList,
+				ListName:   store.WriteDenyList,
 			},
 		},
 	}
